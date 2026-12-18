@@ -1,0 +1,723 @@
+/* Espresso Dial-In – App (UI, lokale Datenhaltung, Sync mit Google Sheets) */
+(function () {
+  'use strict';
+
+  var K = { db: 'edi1_db', out: 'edi1_outbox', set: 'edi1_settings' };
+  var L = window.Logic;
+  var FLAVORS = ['Schokolade', 'Nuss', 'Karamell', 'Rote Früchte', 'Steinobst', 'Zitrus', 'Floral', 'Würzig', 'Erdig', 'Rauchig', 'Gummiartig/Fehler'];
+  var PROCESSES = [['', '–'], ['washed', 'Gewaschen'], ['natural', 'Natural'], ['honey', 'Honey'], ['anaerob', 'Anaerob'], ['mix', 'Gemischt']];
+  var ROAST = ['', 'Hell', 'Hell-Mittel', 'Mittel', 'Mittel-Dunkel', 'Dunkel'];
+  var BALANCE = [[-2, 'sehr sauer'], [-1, 'sauer'], [0, 'ausgewogen'], [1, 'bitter'], [2, 'sehr bitter']];
+
+  var db, outbox, settings, seq;
+  var st = { route: null, syncing: false, again: false, timer: null, form: null, sw: null, wake: null };
+
+  /* ---------------- Hilfen ---------------- */
+  function $(s, r) { return (r || document).querySelector(s); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (m) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]; }); }
+  function uid(p) { return p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+  function isNum(v) { return typeof v === 'number' && isFinite(v); }
+  function num(v, d) { if (!isNum(v)) return '—'; var s = v.toFixed(d); return d ? s.replace(/\.?0+$/, '').replace('.', ',') : s; }
+  function fixed(v, d) { return isNum(v) ? v.toFixed(d).replace('.', ',') : '—'; }
+  function today() { var d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
+  function daysSince(iso) { if (!iso) return null; var t = new Date(iso.slice(0, 10) + 'T00:00:00'); var d = Math.floor((Date.now() - t.getTime()) / 864e5); return d >= 0 ? d : null; }
+  function ageText(days) { if (days === null) return ''; if (days < 14) return days + ' Tage'; return num(days / 7, 1) + ' Wo.'; }
+  function dateText(iso) { if (!iso) return ''; var d = new Date(iso); return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' }) + ' ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }); }
+  function ratingCls(r) { if (!isNum(r) || r <= 0) return ''; return r >= 8.5 ? 'good' : r >= 7 ? 'mid' : 'bad'; }
+  function parseNum(v) { if (v === '' || v == null) return null; var n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : null; }
+
+  function toast(msg, err) {
+    var t = $('#toast'); t.textContent = msg; t.className = err ? 'err' : '';
+    clearTimeout(toast.h); toast.h = setTimeout(function () { t.className = 'hidden'; }, err ? 3500 : 1800);
+  }
+
+  /* ---------------- Speicher ---------------- */
+  function load() {
+    try { db = JSON.parse(localStorage.getItem(K.db)) || null; } catch (e) { db = null; }
+    try { outbox = JSON.parse(localStorage.getItem(K.out)) || []; } catch (e) { outbox = []; }
+    try { settings = JSON.parse(localStorage.getItem(K.set)) || {}; } catch (e) { settings = {}; }
+    if (!db) db = {};
+    L.TABLES.forEach(function (t) { db[t] = db[t] || []; });
+    seq = outbox.reduce(function (m, o) { return Math.max(m, o.seq || 0); }, 0);
+    if (settings.smallerIsFiner === undefined) settings.smallerIsFiner = true;
+    if (!all('Equipment').length) {
+      put('Equipment', { id: 'eq_machine', type: 'machine', name: 'Profitec Go', grindStep: null, notes: '', active: true, createdAt: new Date().toISOString() });
+      put('Equipment', { id: 'eq_grinder1', type: 'grinder', name: 'Varia VS3', grindStep: 0.05, notes: '', active: true, createdAt: new Date().toISOString() });
+    }
+    if (!settings.grinderId) settings.grinderId = 'eq_grinder1';
+    saveSettings();
+  }
+  function saveDb() { localStorage.setItem(K.db, JSON.stringify(db)); localStorage.setItem(K.out, JSON.stringify(outbox)); }
+  function saveSettings() { localStorage.setItem(K.set, JSON.stringify(settings)); }
+
+  function all(t) { return db[t].filter(function (r) { return !r.deleted; }); }
+  function get(t, id) { if (!id) return null; for (var i = 0; i < db[t].length; i++) if (db[t][i].id === id) return db[t][i].deleted ? null : db[t][i]; return null; }
+  function enqueue(t, row) {
+    outbox = outbox.filter(function (o) { return !(o.table === t && o.row.id === row.id); });
+    outbox.push({ seq: ++seq, table: t, row: row });
+  }
+  function put(t, row, opts) {
+    row.updatedAt = Date.now();
+    var i = db[t].findIndex(function (r) { return r.id === row.id; });
+    if (i >= 0) db[t][i] = Object.assign({}, db[t][i], row); else db[t].push(row);
+    enqueue(t, i >= 0 ? db[t][i] : row);
+    saveDb();
+    if (!(opts && opts.noSync)) scheduleSync();
+    return row;
+  }
+  function remove(t, id) { var r = get(t, id); if (r) put(t, { id: id, deleted: true }); }
+
+  /* ---------------- Abgeleitete Daten ---------------- */
+  function shotsOf(beanId) { return all('Shots').filter(function (s) { return s.beanId === beanId; }).sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; }); }
+  function refShot(bean) { return get('Shots', bean.referenceShotId) || shotsOf(bean.id)[0] || null; }
+  function bagsOf(beanId) { return all('Bags').filter(function (b) { return b.beanId === beanId; }).sort(function (a, b) { return (a.roastDate || a.createdAt) < (b.roastDate || b.createdAt) ? 1 : -1; }); }
+  function currentBag(beanId) { var bs = bagsOf(beanId); return bs.find(function (b) { return b.status !== 'leer'; }) || bs[0] || null; }
+  function openSession(beanId) { return all('Sessions').find(function (s) { return s.beanId === beanId && s.status === 'offen'; }) || null; }
+  function grinder() { return get('Equipment', settings.grinderId) || all('Equipment').find(function (e) { return e.type === 'grinder'; }) || null; }
+  function grindStep() { var g = grinder(); return (g && g.grindStep) || 0.05; }
+  function lastActivity(bean) { var s = shotsOf(bean.id)[0]; return Math.max(bean.updatedAt || 0, s ? new Date(s.createdAt).getTime() : 0); }
+  function shotsById() { var m = {}; db.Shots.forEach(function (s) { m[s.id] = s; }); return m; }
+  function sps() { var g = grinder(); return g ? L.secondsPerStep(db.Shots, g.id, grindStep(), settings.smallerIsFiner) : null; }
+
+  /* ---------------- Sync ---------------- */
+  function setStatus(kind, text) {
+    var el = $('#sync-status');
+    var pend = outbox.length;
+    var map = { local: ['', 'Lokal' + (pend ? ' · ' + pend : '')], busy: ['busy', 'Sync …'], ok: ['ok', '✓ Synchron'], pending: ['busy', pend + ' offen'], err: ['err', '⚠︎ ' + (text || 'Offline')] };
+    var m = map[kind] || map.local;
+    el.className = 'pill ' + m[0]; el.textContent = m[1];
+  }
+  function configured() { return !!(settings.apiUrl && settings.token); }
+  function scheduleSync() {
+    if (!configured()) { setStatus('local'); return; }
+    setStatus('pending');
+    clearTimeout(st.timer); st.timer = setTimeout(syncNow, 1200);
+  }
+  function syncNow(manual) {
+    if (!configured()) { setStatus('local'); if (manual === true) toast('Noch kein Google-Sheet verbunden (Einstellungen)', true); return Promise.resolve(); }
+    if (st.syncing) { st.again = true; return Promise.resolve(); }
+    st.syncing = true; setStatus('busy');
+    var batch = outbox.slice();
+    var sent = {}; batch.forEach(function (o) { sent[o.seq] = true; });
+    return fetch(settings.apiUrl, {
+      method: 'POST', redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ token: settings.token, action: 'sync', changes: batch.map(function (o) { return { table: o.table, row: o.row }; }) })
+    }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) {
+        if (!j.ok) throw new Error(j.error || 'Fehler');
+        outbox = outbox.filter(function (o) { return !sent[o.seq]; });
+        var pending = {};
+        outbox.forEach(function (o) { (pending[o.table] = pending[o.table] || {})[o.row.id] = true; });
+        var res = L.mergeServer(db, j.data, pending);
+        db = res.db;
+        res.requeue.forEach(function (q) { enqueue(q.table, q.row); });
+        saveDb();
+        settings.lastSync = Date.now(); saveSettings();
+        st.syncing = false;
+        if (outbox.length) { setStatus('pending'); if (res.requeue.length && !st.requeued) { st.requeued = true; return syncNow(); } }
+        else setStatus('ok');
+        st.requeued = false;
+        if (manual === true) toast('Mit Google Sheet synchronisiert');
+        if (!isFormRoute()) render();
+        if (st.again) { st.again = false; return syncNow(); }
+      })
+      .catch(function (e) {
+        st.syncing = false;
+        var msg = /autorisiert/.test(e.message) ? 'Token falsch' : 'Offline';
+        setStatus('err', msg);
+        if (manual === true) toast('Sync fehlgeschlagen: ' + e.message, true);
+      });
+  }
+  function isFormRoute() { return st.route && /^(shot|beanEdit|beanNew)$/.test(st.route.name); }
+
+  /* ---------------- Routing ---------------- */
+  function parseRoute() {
+    var h = location.hash.replace(/^#\/?/, '');
+    var parts = h.split('?'); var path = parts[0].split('/'); var q = {};
+    (parts[1] || '').split('&').forEach(function (kv) { if (kv) { var p = kv.split('='); q[p[0]] = decodeURIComponent(p[1] || ''); } });
+    if (path[0] === 'bean' && path[2] === 'edit') return { name: 'beanEdit', id: path[1], q: q };
+    if (path[0] === 'bean' && path[1]) return { name: 'bean', id: path[1], q: q };
+    if (path[0] === 'new-bean') return { name: 'beanNew', q: q };
+    if (path[0] === 'shot') return { name: 'shot', q: q };
+    if (path[0] === 'session' && path[1]) return { name: 'session', id: path[1], q: q };
+    if (path[0] === 'settings') return { name: 'settings', q: q };
+    return { name: 'list', q: q };
+  }
+  function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
+
+  function render() {
+    stopStopwatch();
+    st.route = parseRoute();
+    var r = st.route, html = '', title = 'Espresso Dial-In', back = '';
+    if (r.name === 'list') html = viewList();
+    else if (r.name === 'bean') { var b = get('Beans', r.id); if (!b) return go('#/'); html = viewBean(b); title = b.name; back = '#/'; }
+    else if (r.name === 'beanEdit') { var be = get('Beans', r.id); if (!be) return go('#/'); html = viewBeanForm(be); title = 'Bohne bearbeiten'; back = '#/bean/' + be.id; }
+    else if (r.name === 'beanNew') { html = viewBeanForm(null); title = 'Neue Bohne'; back = '#/'; }
+    else if (r.name === 'shot') { html = viewShot(r.q); title = 'Shot erfassen'; back = r.q.session ? '#/session/' + r.q.session : (r.q.bean ? '#/bean/' + r.q.bean : '#/'); }
+    else if (r.name === 'session') { var s = get('Sessions', r.id); if (!s) return go('#/'); html = viewSession(s); title = 'Dial-In'; back = '#/bean/' + s.beanId; }
+    else if (r.name === 'settings') { html = viewSettings(); title = 'Einstellungen'; }
+    $('#title').innerHTML = (back ? '<button class="back" data-action="nav" data-to="' + back + '">‹</button>' : '<span>☕</span>') + '<span>' + esc(title.length > 26 ? title.slice(0, 25) + '…' : title) + '</span>';
+    $('#view').innerHTML = html;
+    $('#nav-list').classList.toggle('on', r.name === 'list' || r.name === 'bean');
+    $('#nav-settings').classList.toggle('on', r.name === 'settings');
+    if (r.name === 'shot') afterShotRender();
+    if (st.scrollTop !== false) window.scrollTo(0, 0);
+    st.scrollTop = true;
+  }
+
+  /* ---------------- Ansicht: Liste ---------------- */
+  function viewList() {
+    var q = (st.listQuery || '').toLowerCase();
+    var sort = st.listSort || 'rating';
+    var showArchived = !!st.showArchived;
+    var beans = all('Beans').filter(function (b) {
+      if (!!b.archived !== showArchived) return false;
+      if (!q) return true;
+      return [b.name, b.roaster, b.origin, b.notes, b.roasterNotes].join(' ').toLowerCase().indexOf(q) !== -1;
+    });
+    var info = {};
+    beans.forEach(function (b) { info[b.id] = { ref: refShot(b), act: lastActivity(b) }; });
+    beans.sort(function (a, b) {
+      if (a.isDailyDriver !== b.isDailyDriver) return a.isDailyDriver ? -1 : 1;
+      if (sort === 'name') return a.name.localeCompare(b.name, 'de');
+      if (sort === 'recent') return info[b.id].act - info[a.id].act;
+      return ((info[b.id].ref && info[b.id].ref.rating) || 0) - ((info[a.id].ref && info[a.id].ref.rating) || 0);
+    });
+    var html = '<div class="row">' +
+      '<div class="search"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>' +
+      '<input id="q" class="input" type="search" placeholder="Bohne, Röster, Notiz…" value="' + esc(st.listQuery || '') + '" data-input="listQuery"></div>' +
+      '<select class="input" style="width:auto" data-change="listSort">' +
+      opt('rating', '★ Beste', sort) + opt('recent', 'Zuletzt', sort) + opt('name', 'A–Z', sort) + '</select></div>' +
+      '<div class="row between" style="margin:.7rem 0"><span class="small muted">' + beans.length + ' ' + (showArchived ? 'archiviert' : 'Bohnen') + '</span>' +
+      '<div class="row"><button class="btn sm ghost" data-action="toggleArchived">' + (showArchived ? 'Aktive zeigen' : 'Archiv') + '</button>' +
+      '<button class="btn sm" data-action="nav" data-to="#/new-bean">＋ Bohne</button></div></div>';
+    if (!beans.length) {
+      html += '<div class="empty">' + (all('Beans').length ? 'Keine Bohne gefunden.' : 'Noch keine Bohnen.<br><br><button class="btn" data-action="nav" data-to="#/settings">Alte Daten importieren</button>') + '</div>';
+      return html;
+    }
+    html += '<div class="stack" id="beanlist">' + beans.map(function (b) { return beanCard(b, info[b.id].ref); }).join('') + '</div>';
+    return html;
+  }
+  function opt(v, label, cur) { return '<option value="' + esc(v) + '"' + (String(v) === String(cur) ? ' selected' : '') + '>' + esc(label) + '</option>'; }
+
+  function beanCard(b, s) {
+    var bag = currentBag(b.id);
+    var age = bag ? daysSince(bag.roastDate) : null;
+    var ratio = s ? L.ratioOf(s) : null;
+    var grindShown = isNum(b.nextGrind) ? b.nextGrind : (s ? s.grind : null);
+    var sess = openSession(b.id);
+    var sub = [b.roaster, ROAST[b.roastLevel || 0], age !== null ? '📅 ' + ageText(age) : ''].filter(Boolean).join(' · ');
+    var milk = s && s.drink === 'milk' ? '🥛' + (s.milkMl ? ' ' + s.milkMl + ' ml' : '') : '';
+    return '<div class="card' + (b.isDailyDriver ? ' dd' : '') + '" data-action="nav" data-to="#/bean/' + esc(b.id) + '">' +
+      (b.isDailyDriver ? '<div class="ribbon">📌 Daily Driver</div>' : '') +
+      '<div class="row between" style="align-items:flex-start;margin-bottom:.6rem"><div style="min-width:0">' +
+      '<p class="bean-title">' + esc(b.name) + '</p>' +
+      (sub ? '<div class="tiny muted" style="margin-top:.15rem">' + esc(sub) + '</div>' : '') +
+      (sess ? '<div class="tiny amber" style="margin-top:.15rem">● Dial-In läuft</div>' : '') +
+      '</div><div class="row"><button class="iconbtn" data-action="pin" data-id="' + esc(b.id) + '" style="' + (b.isDailyDriver ? 'color:var(--amber)' : 'opacity:.6') + '">📌</button>' +
+      '<span class="badge ' + ratingCls(s && s.rating) + '">' + (s && s.rating ? num(s.rating, 1) : '—') + '/10</span></div></div>' +
+      '<div class="grid4 stats">' +
+      stat('In', s ? num(s.doseIn, 1) + 'g' : '—') + stat('Zeit', s && isNum(s.timeS) ? num(s.timeS, 1) + 's' : '—') +
+      stat('Out' + (ratio ? ' 1:' + num(ratio, 1) : ''), s && isNum(s.yieldOut) ? num(s.yieldOut, 1) + 'g' : '—') +
+      (settings.showTemp ? stat('Temp', s && isNum(s.tempC) ? num(s.tempC, 1) + '°' : '—') : stat('Getränk', milk || (s && s.drink === 'espresso' ? 'pur' : '—'))) +
+      '</div>' +
+      '<div class="row between divider" data-stop="1"><div class="row"><span class="small" style="color:var(--p300)">Mahlgrad' + (isNum(b.nextGrind) ? ' (nächster)' : '') + '</span>' +
+      '<span class="mono amber" style="font-weight:700">' + fixed(grindShown, 2) + '</span></div>' +
+      '<div class="row"><button class="btn sm" data-action="nudge" data-id="' + esc(b.id) + '" data-d="-1">−</button>' +
+      '<button class="btn sm" data-action="nudge" data-id="' + esc(b.id) + '" data-d="1">＋</button>' +
+      '<button class="btn sm amber" data-action="nav" data-to="#/shot?bean=' + esc(b.id) + '">☕ Shot</button></div></div>' +
+      (b.notes || (s && s.notes) ? '<div class="small muted" style="margin-top:.45rem;font-style:italic;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">💬 ' + esc(b.notes || s.notes) + '</div>' : '') +
+      '</div>';
+  }
+  function stat(k, v) { return '<div><div class="k">' + esc(k) + '</div><div class="v">' + esc(v) + '</div></div>'; }
+
+  /* ---------------- Ansicht: Bohne ---------------- */
+  function viewBean(b) {
+    var shots = shotsOf(b.id);
+    var ref = refShot(b);
+    var bags = bagsOf(b.id);
+    var sess = openSession(b.id);
+    var meta = [b.roaster, b.origin, PROCESSES.filter(function (p) { return p[0] === b.process; }).map(function (p) { return p[1]; })[0], ROAST[b.roastLevel || 0], b.composition, b.decaf ? 'entkoffeiniert' : ''].filter(function (x) { return x && x !== '–'; });
+    var h = '<div class="stack">';
+    h += '<div class="card"><div class="row between"><div>' +
+      (meta.length ? '<div class="small muted">' + esc(meta.join(' · ')) + '</div>' : '<div class="small muted">Keine Details. <a href="#/bean/' + esc(b.id) + '/edit" style="color:var(--p300)">Röster, Herkunft, Röstgrad ergänzen</a></div>') +
+      (b.roasterNotes ? '<div class="small" style="margin-top:.3rem">Röster: ' + esc(b.roasterNotes) + '</div>' : '') +
+      (b.notes ? '<div class="small" style="margin-top:.3rem">💬 ' + esc(b.notes) + '</div>' : '') +
+      '</div><button class="btn sm" data-action="nav" data-to="#/bean/' + esc(b.id) + '/edit">Bearbeiten</button></div></div>';
+
+    h += '<h3>Referenzrezept</h3>';
+    if (ref) h += shotRow(ref, b, true);
+    else h += '<div class="card small muted">Noch kein Shot. Starte ein Dial-In, ich schlage dir ein Startrezept vor.</div>';
+
+    h += '<div class="grid2"><button class="btn amber" data-action="nav" data-to="#/shot?bean=' + esc(b.id) + '">☕ Shot loggen</button>' +
+      (sess ? '<button class="btn primary" data-action="nav" data-to="#/session/' + esc(sess.id) + '">Dial-In fortsetzen</button>'
+            : '<button class="btn primary" data-action="startSession" data-id="' + esc(b.id) + '">🎯 Dial-In starten</button>') + '</div>';
+
+    if (shots.length >= 2) h += '<h3>Verlauf</h3><div class="card">' + chart(shots.slice(0, 25).reverse()) + '</div>';
+
+    h += '<h3>Packungen</h3>';
+    h += bags.map(function (g) {
+      var a = daysSince(g.roastDate);
+      return '<div class="shot row between"><div><b>' + (g.roastDate ? 'Röstung ' + new Date(g.roastDate).toLocaleDateString('de-DE') : 'Ohne Röstdatum') + '</b>' +
+        '<div class="meta">' + [a !== null ? ageText(a) + ' alt' : '', g.weightG ? g.weightG + ' g' : '', g.priceEur ? num(g.priceEur, 2) + ' €' : '', g.status].filter(Boolean).join(' · ') + '</div></div>' +
+        '<div class="row">' + (g.status !== 'leer' ? '<button class="btn sm" data-action="bagEmpty" data-id="' + esc(g.id) + '">leer</button>' : '') + '</div></div>';
+    }).join('');
+    h += '<div class="field"><label>Neue Packung</label><div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) auto;gap:.4rem"><input id="newbag-date" class="input" type="date" value="" style="min-width:0">' +
+      '<input id="newbag-weight" class="input" type="number" inputmode="decimal" placeholder="g" style="min-width:0">' +
+      '<input id="newbag-price" class="input" type="number" inputmode="decimal" placeholder="€" style="min-width:0">' +
+      '<button class="btn" data-action="addBag" data-id="' + esc(b.id) + '">＋</button></div><div class="tiny muted" style="margin-top:.3rem">Röstdatum · Gewicht · Preis</div></div>';
+
+    h += '<h3>Alle Shots (' + shots.length + ')</h3>';
+    var sessions = {};
+    all('Sessions').forEach(function (s) { sessions[s.id] = s; });
+    h += shots.map(function (s) {
+      var tag = s.sessionId && sessions[s.sessionId] ? '<span class="tiny" style="color:var(--p300)">Dial-In · </span>' : '';
+      return shotRow(s, b, false, tag);
+    }).join('') || '<div class="small muted">Keine Shots.</div>';
+    h += '</div>';
+    return h;
+  }
+
+  function shotRow(s, b, big, tag) {
+    var ratio = L.ratioOf(s);
+    var isRef = b.referenceShotId === s.id;
+    var bal = BALANCE.filter(function (x) { return x[0] === s.balance; }).map(function (x) { return x[1]; })[0];
+    var bits = [
+      '<span class="amber mono">' + fixed(s.grind, 2) + '</span>',
+      num(s.doseIn, 1) + ' g → ' + (isNum(s.yieldOut) ? num(s.yieldOut, 1) + ' g' : '—') + (ratio ? ' (1:' + num(ratio, 1) + ')' : ''),
+      isNum(s.timeS) ? num(s.timeS, 1) + ' s' : '',
+      settings.showTemp && isNum(s.tempC) ? num(s.tempC, 1) + ' °C' : '',
+      s.drink === 'milk' ? '🥛' + (s.milkMl ? s.milkMl + ' ml' : '') : ''
+    ].filter(Boolean).join(' · ');
+    var taste = [bal, s.flavors].filter(Boolean).join(' · ');
+    return '<div class="shot' + (isRef ? ' ref' : '') + '"' + (big ? ' style="font-size:14px"' : '') + '>' +
+      '<div class="row between"><span class="meta">' + (tag || '') + dateText(s.createdAt) + (s.source && s.source.indexOf('import') === 0 ? ' · importiert' : '') + (isRef ? ' · <span class="green">Referenz</span>' : '') + '</span>' +
+      '<span class="badge ' + ratingCls(s.rating) + '">' + (s.rating ? num(s.rating, 1) : '—') + '</span></div>' +
+      '<div style="margin-top:.25rem">' + bits + '</div>' +
+      (taste ? '<div class="meta" style="margin-top:.2rem">' + esc(taste) + '</div>' : '') +
+      (s.notes ? '<div class="meta" style="margin-top:.2rem;font-style:italic">' + esc(s.notes) + '</div>' : '') +
+      '<div class="row" style="margin-top:.45rem;gap:.35rem">' +
+      '<button class="btn sm" data-action="nav" data-to="#/shot?bean=' + esc(b.id) + '&from=' + esc(s.id) + '">Wiederholen</button>' +
+      (!isRef ? '<button class="btn sm" data-action="setRef" data-id="' + esc(s.id) + '">Als Referenz</button>' : '') +
+      '<button class="btn sm ghost" data-action="delShot" data-id="' + esc(s.id) + '" style="margin-left:auto;color:var(--rose)">Löschen</button></div></div>';
+  }
+
+  function chart(shots) {
+    var W = 320, H = 120, P = 18, PL = 34;
+    var g = shots.map(function (s) { return s.grind; }).filter(isNum);
+    if (g.length < 2) return '<div class="small muted">Zu wenig Daten.</div>';
+    var min = Math.min.apply(null, g), max = Math.max.apply(null, g);
+    if (max - min < 0.1) { min -= 0.05; max += 0.05; }
+    var n = shots.length;
+    function x(i) { return PL + (n === 1 ? 0 : i * (W - PL - P) / (n - 1)); }
+    function y(v) { return H - P - (v - min) / (max - min) * (H - 2 * P); }
+    var pts = shots.map(function (s, i) { return isNum(s.grind) ? x(i) + ',' + y(s.grind) : null; }).filter(Boolean).join(' ');
+    var dots = shots.map(function (s, i) {
+      if (!isNum(s.grind)) return '';
+      var c = !s.rating ? '#64748b' : s.rating >= 8.5 ? '#34d399' : s.rating >= 7 ? '#fbbf24' : '#fb7185';
+      return '<circle cx="' + x(i) + '" cy="' + y(s.grind) + '" r="4" fill="' + c + '"/>';
+    }).join('');
+    return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' +
+      '<polyline points="' + pts + '" fill="none" stroke="#5ca0c4" stroke-width="1.5"/>' + dots +
+      '<text x="2" y="' + (y(max) + 4) + '" fill="#94a3b8" font-size="9">' + fixed(max, 2) + '</text>' +
+      '<text x="2" y="' + (y(min) + 4) + '" fill="#94a3b8" font-size="9">' + fixed(min, 2) + '</text></svg>' +
+      '<div class="tiny muted">Mahlgrad je Shot (alt → neu), Punktfarbe = Bewertung</div>';
+  }
+
+  /* ---------------- Ansicht: Bohne bearbeiten ---------------- */
+  function viewBeanForm(b) {
+    var isNew = !b; b = b || { name: '', roaster: '', origin: '', process: '', roastLevel: null, composition: '', decaf: false, roasterNotes: '', notes: '', isDailyDriver: false, archived: false };
+    var h = '<form class="stack" data-submit="saveBean"><input type="hidden" name="id" value="' + esc(b.id || '') + '">';
+    h += field('Name', '<input class="input" name="name" required value="' + esc(b.name) + '" placeholder="z. B. Neunbar">');
+    h += field('Röster', '<input class="input" name="roaster" value="' + esc(b.roaster) + '" placeholder="z. B. Elbgold" list="roasters"><datalist id="roasters">' +
+      unique(all('Beans').map(function (x) { return x.roaster; })).map(function (r) { return '<option value="' + esc(r) + '">'; }).join('') + '</datalist>');
+    h += '<div class="grid2">' + field('Herkunft', '<input class="input" name="origin" value="' + esc(b.origin) + '" placeholder="Brasilien, Blend …">') +
+      field('Aufbereitung', '<select class="input" name="process">' + PROCESSES.map(function (p) { return opt(p[0], p[1], b.process); }).join('') + '</select>') + '</div>';
+    h += '<div class="grid2">' + field('Röstgrad', '<select class="input" name="roastLevel">' + ROAST.map(function (r, i) { return opt(i || '', r || '–', b.roastLevel || ''); }).join('') + '</select>') +
+      field('Zusammensetzung', '<input class="input" name="composition" value="' + esc(b.composition) + '" placeholder="100 % Arabica">') + '</div>';
+    h += field('Geschmacksnotizen des Rösters', '<input class="input" name="roasterNotes" value="' + esc(b.roasterNotes) + '" placeholder="Schokolade, Haselnuss">');
+    h += field('Eigene Notizen', '<textarea class="input" name="notes" rows="2">' + esc(b.notes) + '</textarea>');
+    if (isNew) h += '<div class="grid2">' + field('Röstdatum', '<input class="input" type="date" name="roastDate">') + field('Packung (g)', '<input class="input" type="number" inputmode="decimal" name="weightG" placeholder="1000">') + '</div>';
+    h += '<div class="field stack">' +
+      '<label class="check"><input type="checkbox" name="isDailyDriver"' + (b.isDailyDriver ? ' checked' : '') + '> 📌 Daily Driver</label>' +
+      '<label class="check"><input type="checkbox" name="decaf"' + (b.decaf ? ' checked' : '') + '> Entkoffeiniert</label>' +
+      (!isNew ? '<label class="check"><input type="checkbox" name="archived"' + (b.archived ? ' checked' : '') + '> Archiviert (nicht mehr im Haus)</label>' : '') + '</div>';
+    h += '<button class="btn primary block" type="submit">Speichern</button>';
+    if (!isNew) h += '<button class="btn danger block" type="button" data-action="delBean" data-id="' + esc(b.id) + '">Bohne löschen</button>';
+    return h + '</form>';
+  }
+  function field(label, inner) { return '<div class="field"><label>' + esc(label) + '</label>' + inner + '</div>'; }
+  function unique(a) { var s = {}; return a.filter(function (x) { if (!x || s[x]) return false; s[x] = 1; return true; }).sort(); }
+
+  /* ---------------- Ansicht: Shot erfassen ---------------- */
+  function viewShot(q) {
+    var beans = all('Beans').filter(function (b) { return !b.archived; }).sort(function (a, b) { return (b.isDailyDriver - a.isDailyDriver) || a.name.localeCompare(b.name, 'de'); });
+    var bean = get('Beans', q.bean) || beans.find(function (b) { return b.isDailyDriver; }) || beans[0];
+    if (!bean) return '<div class="empty">Lege zuerst eine Bohne an.<br><br><button class="btn" data-action="nav" data-to="#/new-bean">＋ Bohne</button></div>';
+    var sess = q.session ? get('Sessions', q.session) : null;
+    var from = get('Shots', q.from);
+    var base = from || refShot(bean);
+    var sugg = null, start = null;
+    if (q.suggest && base) { sugg = L.suggestNext(base, { step: grindStep(), smallerIsFiner: settings.smallerIsFiner, secPerStep: sps(), useTemp: settings.showTemp }); }
+    if (!base) start = L.startRecipe(bean, all('Beans'), shotsById(), settings.grinderId);
+    var v = {
+      doseIn: base ? base.doseIn : (start ? start.doseIn : 18),
+      grind: isNum(bean.nextGrind) && !q.from && !q.suggest ? bean.nextGrind : (base ? base.grind : (start ? start.grind : 3.7)),
+      timeS: null,
+      yieldOut: base ? base.yieldOut : (start ? start.yieldOut : 36),
+      tempC: base && isNum(base.tempC) ? base.tempC : 93,
+      drink: base && base.drink && !sess ? base.drink : (sess && sess.goal === 'espresso' ? 'espresso' : (base && base.drink ? base.drink : 'milk')),
+      milkMl: base && base.milkMl ? base.milkMl : 150
+    };
+    if (sugg) Object.assign(v, { doseIn: sugg.next.doseIn, grind: sugg.next.grind, yieldOut: sugg.next.yieldOut, tempC: isNum(sugg.next.tempC) ? sugg.next.tempC : v.tempC });
+    st.form = { beanId: bean.id, sessionId: sess ? sess.id : '', balance: null, body: null, sweetness: null, flavors: [], drink: v.drink };
+    var bag = currentBag(bean.id);
+    var bags = bagsOf(bean.id);
+
+    var h = '<form class="stack" data-submit="saveShot">';
+    if (sugg) h += '<div class="card suggest"><b>🎯 Vorschlag für diesen Shot</b><ul>' + sugg.reasons.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') + '</ul></div>';
+    if (start) h += '<div class="card suggest"><b>🎯 Startrezept</b><div class="small" style="margin-top:.3rem">' + num(start.doseIn, 1) + ' g → ' + num(start.yieldOut, 1) + ' g, Mahlgrad ' + fixed(start.grind, 2) + ', Ziel ca. ' + start.timeS + ' s.</div>' +
+      '<div class="tiny muted" style="margin-top:.3rem">' + (start.similar ? 'Aus ähnlichen Bohnen: ' : 'Median deiner gut bewerteten Bohnen (für bessere Vorschläge Röstgrad und Röster pflegen): ') + esc(start.basedOn.slice(0, 4).join(', ')) + (start.basedOn.length > 4 ? ' …' : '') + '</div></div>';
+    h += field('Bohne', '<select class="input" name="beanId" data-change="shotBean">' + beans.map(function (b) { return opt(b.id, (b.isDailyDriver ? '📌 ' : '') + b.name, bean.id); }).join('') + '</select>' +
+      (bags.length > 1 ? '<select class="input" name="bagId" style="margin-top:.4rem">' + bags.map(function (g) { return opt(g.id, 'Packung ' + (g.roastDate || 'ohne Datum') + (g.status === 'leer' ? ' (leer)' : ''), bag && bag.id); }).join('') + '</select>' : '<input type="hidden" name="bagId" value="' + esc(bag ? bag.id : '') + '">') +
+      (bag && daysSince(bag.roastDate) !== null ? '<div class="tiny muted" style="margin-top:.3rem">Röstung ' + ageText(daysSince(bag.roastDate)) + ' alt</div>' : ''));
+    h += '<div class="grid2">' + stepper('Bohnen In (g)', 'doseIn', v.doseIn, 0.1, 1) + stepper('Mahlgrad', 'grind', v.grind, grindStep(), 2, 'amber') + '</div>';
+    h += '<div class="field"><div class="row between"><label style="margin:0">Bezugszeit (s)</label><span id="sw-live" class="mono amber small hidden">0,0 s</span></div>' +
+      '<div class="row" style="margin-top:.35rem"><div class="stepper" style="flex:1"><button type="button" data-action="step" data-f="timeS" data-d="-1" data-p="1">−</button>' +
+      '<input name="timeS" type="number" inputmode="decimal" step="0.1" value="" placeholder="—"><button type="button" data-action="step" data-f="timeS" data-d="1" data-p="1">+</button></div>' +
+      '<button type="button" id="sw-btn" class="btn amber" data-action="stopwatch" style="min-width:6rem">▶ Start</button></div></div>';
+    h += '<div class="grid2">' + stepper('Out (g)', 'yieldOut', v.yieldOut, 0.5, 1, '', '<span id="ratio" class="tiny mono muted"></span>') +
+      (settings.showTemp ? stepper('Temp (°C)', 'tempC', v.tempC, 0.5, 1) : '<div class="field"><label>Getränk</label><div class="seg" data-group="drink">' +
+        '<button type="button" data-action="seg" data-g="drink" data-v="espresso"' + (v.drink === 'espresso' ? ' class="on"' : '') + '>Pur</button>' +
+        '<button type="button" data-action="seg" data-g="drink" data-v="milk"' + (v.drink === 'milk' ? ' class="on"' : '') + '>Milch</button></div></div>') + '</div>';
+    if (settings.showTemp) h += '<div class="field"><label>Getränk</label><div class="seg" data-group="drink">' +
+      '<button type="button" data-action="seg" data-g="drink" data-v="espresso"' + (v.drink === 'espresso' ? ' class="on"' : '') + '>Pur</button>' +
+      '<button type="button" data-action="seg" data-g="drink" data-v="milk"' + (v.drink === 'milk' ? ' class="on"' : '') + '>Milch</button></div></div>';
+    h += '<div class="field" id="milk-field"' + (v.drink === 'milk' ? '' : ' style="display:none"') + '><label>Milch (ml)</label><input class="input" name="milkMl" type="number" inputmode="numeric" value="' + esc(v.milkMl || '') + '"></div>';
+    h += '<div class="field"><label>Balance</label><div class="seg">' + BALANCE.map(function (x) { return '<button type="button" data-action="seg" data-g="balance" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div></div>';
+    h += '<div class="grid2"><div class="field"><label>Körper</label><div class="seg">' + [1, 2, 3, 4, 5].map(function (i) { return '<button type="button" data-action="seg" data-g="body" data-v="' + i + '">' + i + '</button>'; }).join('') + '</div><div class="tiny muted" style="margin-top:.2rem">dünn → sirupig</div></div>' +
+      '<div class="field"><label>Süße</label><div class="seg">' + [1, 2, 3, 4, 5].map(function (i) { return '<button type="button" data-action="seg" data-g="sweetness" data-v="' + i + '">' + i + '</button>'; }).join('') + '</div><div class="tiny muted" style="margin-top:.2rem">wenig → viel</div></div></div>';
+    h += '<div class="field"><label>Aromen</label><div class="chips">' + FLAVORS.map(function (f) { return '<button type="button" data-action="flavor" data-v="' + esc(f) + '">' + esc(f) + '</button>'; }).join('') + '</div></div>';
+    h += '<div class="field"><div class="row between"><label style="margin:0">Bewertung</label><span id="rating-out" class="green" style="font-weight:700">— / 10</span></div>' +
+      '<input type="range" name="rating" min="0" max="10" step="0.5" value="0" data-input="rating" style="margin-top:.5rem"><div class="tiny muted">0 = noch nicht bewertet</div></div>';
+    h += field('Notiz', '<textarea class="input" name="notes" rows="2" placeholder="z. B. Kanalbildung, Puck nass …"></textarea>');
+    h += '<label class="check field"><input type="checkbox" name="makeRef"> Als Referenzrezept für diese Bohne setzen</label>';
+    h += '<button class="btn primary block" type="submit">Shot speichern</button></form>';
+    return h;
+  }
+  function stepper(label, name, val, step, dec, cls, extra) {
+    return '<div class="field"><div class="row between"><label style="margin:0 0 .35rem">' + esc(label) + '</label>' + (extra || '') + '</div><div class="stepper">' +
+      '<button type="button" data-action="step" data-f="' + name + '" data-d="' + (-step) + '" data-p="' + dec + '">−</button>' +
+      '<input name="' + name + '" type="number" inputmode="decimal" step="' + step + '" value="' + (isNum(val) ? val.toFixed(dec) : '') + '"' + (cls ? ' class="' + cls + '"' : '') + ' data-input="ratio">' +
+      '<button type="button" data-action="step" data-f="' + name + '" data-d="' + step + '" data-p="' + dec + '">+</button></div></div>';
+  }
+  function afterShotRender() { updateRatio(); }
+  function updateRatio() {
+    var f = $('form[data-submit="saveShot"]'); if (!f) return;
+    var d = parseNum(f.doseIn.value), y = parseNum(f.yieldOut.value), el = $('#ratio');
+    if (el) el.textContent = d && y ? '1:' + (y / d).toFixed(2).replace('.', ',') : '';
+  }
+
+  /* Stoppuhr (Zehntelsekunden, Bildschirm bleibt an) */
+  function toggleStopwatch() {
+    var btn = $('#sw-btn'), live = $('#sw-live'), f = $('form[data-submit="saveShot"]');
+    if (!st.sw) {
+      var t0 = performance.now();
+      live.classList.remove('hidden'); btn.textContent = '■ Stopp'; btn.classList.remove('amber'); btn.classList.add('danger');
+      st.sw = setInterval(function () { var s = (performance.now() - t0) / 1000; live.textContent = s.toFixed(1).replace('.', ',') + ' s'; f.timeS.value = s.toFixed(1); }, 100);
+      if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { st.wake = w; }).catch(function () {});
+    } else { stopStopwatch(); toast('Zeit übernommen'); }
+  }
+  function stopStopwatch() {
+    if (st.sw) { clearInterval(st.sw); st.sw = null; var btn = $('#sw-btn'); if (btn) { btn.textContent = '▶ Start'; btn.classList.add('amber'); btn.classList.remove('danger'); } }
+    if (st.wake) { st.wake.release().catch(function () {}); st.wake = null; }
+  }
+
+  /* ---------------- Ansicht: Dial-In-Session ---------------- */
+  function viewSession(s) {
+    var b = get('Beans', s.beanId);
+    var shots = all('Shots').filter(function (x) { return x.sessionId === s.id; }).sort(function (a, c) { return a.createdAt < c.createdAt ? -1 : 1; });
+    var last = shots[shots.length - 1];
+    var h = '<div class="stack"><div class="card"><div class="small muted">' + esc(b ? b.name : '') + '</div>' +
+      '<div class="row between" style="margin-top:.4rem"><div class="seg" style="flex:1">' +
+      '<button type="button" data-action="sessGoal" data-id="' + esc(s.id) + '" data-v="milk"' + (s.goal !== 'espresso' ? ' class="on"' : '') + '>Ziel: mit Milch</button>' +
+      '<button type="button" data-action="sessGoal" data-id="' + esc(s.id) + '" data-v="espresso"' + (s.goal === 'espresso' ? ' class="on"' : '') + '>Ziel: pur</button></div></div>' +
+      '<div class="tiny muted" style="margin-top:.3rem">gestartet ' + new Date(s.startedAt).toLocaleDateString('de-DE') + '</div>' +
+      '<div class="tiny muted" style="margin-top:.3rem">Zielkorridor ' + L.TARGET.tMin + '–' + L.TARGET.tMax + ' s. Pro Shot nur eine Größe ändern.</div></div>';
+    if (!last) {
+      h += '<button class="btn amber block" data-action="nav" data-to="#/shot?bean=' + esc(s.beanId) + '&session=' + esc(s.id) + '">☕ Ersten Shot ziehen</button>';
+    } else {
+      var sg = L.suggestNext(last, { step: grindStep(), smallerIsFiner: settings.smallerIsFiner, secPerStep: sps(), useTemp: settings.showTemp });
+      h += '<div class="card suggest"><b>' + (sg.done ? '✓ Sieht gut aus' : '🎯 Empfehlung') + '</b><ul>' + sg.reasons.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') + '</ul>' +
+        (!sg.done ? '<div class="small mono" style="margin-top:.45rem">→ Mahlgrad <span class="amber">' + fixed(sg.next.grind, 2) + '</span> · ' + num(sg.next.doseIn, 1) + ' g → ' + num(sg.next.yieldOut, 1) + ' g' + (settings.showTemp && isNum(sg.next.tempC) ? ' · ' + num(sg.next.tempC, 1) + ' °C' : '') + '</div>' : '') + '</div>';
+      h += '<div class="grid2"><button class="btn amber" data-action="nav" data-to="#/shot?bean=' + esc(s.beanId) + '&session=' + esc(s.id) + '&from=' + esc(last.id) + '&suggest=1">☕ Nächster Shot</button>' +
+        '<button class="btn primary" data-action="finishSession" data-id="' + esc(s.id) + '">✓ Gefunden</button></div>';
+    }
+    h += '<h3>Shots in diesem Dial-In (' + shots.length + ')</h3>';
+    h += shots.slice().reverse().map(function (x, i) { return shotRow(x, b, false, '<b>#' + (shots.length - i) + '</b> '); }).join('') || '<div class="small muted">Noch keine.</div>';
+    h += '<button class="btn ghost block" data-action="cancelSession" data-id="' + esc(s.id) + '" style="margin-top:1rem">Dial-In beenden ohne Ergebnis</button></div>';
+    return h;
+  }
+
+  /* ---------------- Ansicht: Einstellungen ---------------- */
+  function viewSettings() {
+    var grinders = all('Equipment').filter(function (e) { return e.type === 'grinder'; });
+    var machine = all('Equipment').find(function (e) { return e.type === 'machine'; });
+    var s = sps();
+    var h = '<div class="stack">';
+    h += '<h3 style="margin-top:0">Google Sheet</h3><div class="field stack">' +
+      '<div><label class="lbl">Web-App-URL (…/exec)</label><input id="set-url" class="input" type="url" value="' + esc(settings.apiUrl || '') + '" placeholder="https://script.google.com/macros/s/…/exec"></div>' +
+      '<div><label class="lbl">API-Token</label><input id="set-token" class="input" type="password" value="' + esc(settings.token || '') + '" autocomplete="off"></div>' +
+      '<div class="grid2"><button class="btn" data-action="saveConn">Speichern & testen</button><button class="btn primary" data-action="syncNow">Jetzt synchronisieren</button></div>' +
+      '<div class="tiny muted">' + (settings.lastSync ? 'Letzter Sync: ' + dateText(new Date(settings.lastSync).toISOString()) : 'Noch nie synchronisiert') + ' · ' + outbox.length + ' Änderungen offen</div></div>';
+
+    h += '<h3>Equipment</h3><div class="field stack">' +
+      '<div><label class="lbl">Maschine</label><input class="input" id="set-machine" value="' + esc(machine ? machine.name : '') + '"></div>';
+    grinders.forEach(function (g) {
+      h += '<div class="row"><div style="flex:1"><label class="lbl">Mühle</label><input class="input" data-grinder-name="' + esc(g.id) + '" value="' + esc(g.name) + '"></div>' +
+        '<div style="width:6rem"><label class="lbl">Schritt</label><input class="input" type="number" inputmode="decimal" step="0.01" data-grinder-step="' + esc(g.id) + '" value="' + esc(g.grindStep || 0.05) + '"></div>' +
+        '<div style="padding-top:1.3rem"><input type="radio" name="activeGrinder" value="' + esc(g.id) + '"' + (settings.grinderId === g.id ? ' checked' : '') + ' title="aktive Mühle"></div></div>';
+    });
+    h += '<div class="grid2"><button class="btn" data-action="saveEquipment">Speichern</button><button class="btn ghost" data-action="addGrinder">＋ Mühle</button></div>' +
+      '<label class="check"><input type="checkbox" id="set-finer"' + (settings.smallerIsFiner ? ' checked' : '') + ' data-change="finer"> Kleinere Zahl = feiner</label>' +
+      '<div class="tiny muted">Der Radio-Knopf markiert die aktive Mühle. Neue Shots werden ihr zugeordnet; ein Mühlenwechsel bleibt so in der Historie sichtbar.' +
+      (s ? ' Gelernt: ca. ' + num(s, 1) + ' s Bezugszeit pro Schritt.' : '') + '</div></div>';
+
+    h += '<h3>Anzeige</h3><div class="field stack"><label class="check"><input type="checkbox" data-change="showTemp"' + (settings.showTemp ? ' checked' : '') + '> Temperatur erfassen (Profitec Go PID)</label></div>';
+
+    h += '<h3>Daten</h3><div class="field stack">' +
+      '<div><label class="lbl">Backup aus alter App importieren (espresso-backup-….json)</label><input type="file" accept=".json,application/json" data-change="importFile" class="small"></div>' +
+      '<div class="tiny muted">In der alten App: „Cloud &amp; Backup“ → „JSON-Backup“. Doppelter Import ist unschädlich, gleiche Einträge werden überschrieben statt verdoppelt.</div>' +
+      '<div class="grid2"><button class="btn" data-action="exportJson">📥 JSON-Backup</button><button class="btn" data-action="exportCsv">📊 Shots als CSV</button></div></div>';
+    h += '<div class="tiny muted" style="text-align:center;margin-top:1rem">' + all('Beans').length + ' Bohnen · ' + all('Shots').length + ' Shots · ' + all('Bags').length + ' Packungen</div>';
+    return h + '</div>';
+  }
+
+  /* ---------------- Aktionen ---------------- */
+  var actions = {
+    nav: function (d) { go(d.to); },
+    syncNow: function () { syncNow(true); },
+    quickShot: function () { var r = st.route; go('#/shot' + (r && r.name === 'bean' ? '?bean=' + r.id : '')); },
+    toggleArchived: function () { st.showArchived = !st.showArchived; render(); },
+    pin: function (d) {
+      all('Beans').forEach(function (b) {
+        if (b.id === d.id) put('Beans', { id: b.id, isDailyDriver: !b.isDailyDriver });
+        else if (b.isDailyDriver) put('Beans', { id: b.id, isDailyDriver: false });
+      });
+      st.scrollTop = false; render();
+    },
+    nudge: function (d) {
+      var b = get('Beans', d.id); var s = refShot(b);
+      var base = isNum(b.nextGrind) ? b.nextGrind : (s ? s.grind : 3.7);
+      var next = L.round(base + Number(d.d) * grindStep(), 2);
+      put('Beans', { id: b.id, nextGrind: next });
+      st.scrollTop = false; render(); toast('Nächster Mahlgrad: ' + fixed(next, 2));
+    },
+    step: function (d) {
+      var f = $('form[data-submit="saveShot"]'); var el = f[d.f];
+      var cur = parseNum(el.value); if (cur === null) cur = d.f === 'timeS' ? 25 : 0;
+      el.value = Math.max(0, cur + Number(d.d)).toFixed(Number(d.p));
+      updateRatio();
+    },
+    stopwatch: toggleStopwatch,
+    seg: function (d, el) {
+      var g = d.g, v = g === 'drink' ? d.v : Number(d.v);
+      st.form[g] = st.form[g] === v && g !== 'drink' ? null : v;
+      el.parentNode.querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b === el && st.form[g] !== null); });
+      if (g === 'drink') $('#milk-field').style.display = v === 'milk' ? '' : 'none';
+    },
+    flavor: function (d, el) {
+      var i = st.form.flavors.indexOf(d.v);
+      if (i >= 0) st.form.flavors.splice(i, 1); else st.form.flavors.push(d.v);
+      el.classList.toggle('on', i < 0);
+    },
+    setRef: function (d) { var s = get('Shots', d.id); put('Beans', { id: s.beanId, referenceShotId: s.id, nextGrind: null }); st.scrollTop = false; render(); toast('Referenzrezept gesetzt'); },
+    delShot: function (d) {
+      if (!confirm('Diesen Shot löschen?')) return;
+      var s = get('Shots', d.id); remove('Shots', d.id);
+      var b = get('Beans', s.beanId); if (b && b.referenceShotId === s.id) put('Beans', { id: b.id, referenceShotId: '' });
+      st.scrollTop = false; render();
+    },
+    delBean: function (d) { if (!confirm('Bohne mit allen Shots löschen?')) return; remove('Beans', d.id); go('#/'); toast('Bohne gelöscht'); },
+    addBag: function (d) {
+      var date = $('#newbag-date').value;
+      put('Bags', { id: uid('bag'), beanId: d.id, roastDate: date, openedDate: today(), weightG: parseNum($('#newbag-weight').value), priceEur: parseNum($('#newbag-price').value), status: 'offen', notes: '', createdAt: new Date().toISOString() });
+      bagsOf(d.id).slice(1).forEach(function (g) { if (g.status === 'offen') put('Bags', { id: g.id, status: 'leer' }); });
+      st.scrollTop = false; render(); toast('Packung angelegt');
+    },
+    bagEmpty: function (d) { put('Bags', { id: d.id, status: 'leer' }); st.scrollTop = false; render(); },
+    startSession: function (d) {
+      var goal = 'milk';
+      var bag = currentBag(d.id);
+      var s = put('Sessions', { id: uid('ses'), beanId: d.id, bagId: bag ? bag.id : '', goal: goal, status: 'offen', startedAt: new Date().toISOString(), endedAt: '', bestShotId: '', summary: '' });
+      go('#/session/' + s.id);
+    },
+    finishSession: function (d) {
+      var s = get('Sessions', d.id);
+      var shots = all('Shots').filter(function (x) { return x.sessionId === s.id; });
+      var best = shots.slice().sort(function (a, b) { return ((b.rating || 0) - (a.rating || 0)) || (a.createdAt < b.createdAt ? 1 : -1); })[0];
+      if (!best) return;
+      put('Sessions', { id: s.id, status: 'fertig', endedAt: new Date().toISOString(), bestShotId: best.id,
+        summary: shots.length + ' Shots, bester: Mahlgrad ' + fixed(best.grind, 2) + ', ' + num(best.doseIn, 1) + '→' + num(best.yieldOut, 1) + ' g, ' + num(best.timeS, 1) + ' s, ' + (best.rating ? num(best.rating, 1) + '/10' : 'unbewertet') });
+      put('Beans', { id: s.beanId, referenceShotId: best.id, nextGrind: null });
+      go('#/bean/' + s.beanId); toast('Referenzrezept gespeichert');
+    },
+    sessGoal: function (d) { put('Sessions', { id: d.id, goal: d.v }); st.scrollTop = false; render(); },
+    cancelSession: function (d) { var s = get('Sessions', d.id); put('Sessions', { id: s.id, status: 'abgebrochen', endedAt: new Date().toISOString() }); go('#/bean/' + s.beanId); },
+    saveConn: function () {
+      settings.apiUrl = $('#set-url').value.trim(); settings.token = $('#set-token').value.trim(); saveSettings();
+      // Alles einmal hochladen, damit das Sheet vollständig ist
+      L.TABLES.forEach(function (t) { db[t].forEach(function (r) { if (!outbox.some(function (o) { return o.table === t && o.row.id === r.id; })) enqueue(t, r); }); });
+      saveDb();
+      syncNow(true).then(function () { render(); });
+    },
+    saveEquipment: function () {
+      var m = all('Equipment').find(function (e) { return e.type === 'machine'; });
+      var mn = $('#set-machine').value.trim();
+      if (m && mn !== m.name) put('Equipment', { id: m.id, name: mn });
+      document.querySelectorAll('[data-grinder-name]').forEach(function (el) {
+        var id = el.getAttribute('data-grinder-name'); var g = get('Equipment', id);
+        var step = parseNum($('[data-grinder-step="' + id + '"]').value) || 0.05;
+        if (g && (g.name !== el.value.trim() || g.grindStep !== step)) put('Equipment', { id: id, name: el.value.trim(), grindStep: step });
+      });
+      var r = $('input[name="activeGrinder"]:checked'); if (r) settings.grinderId = r.value;
+      saveSettings(); toast('Equipment gespeichert'); render();
+    },
+    addGrinder: function () {
+      var g = put('Equipment', { id: uid('eq'), type: 'grinder', name: 'Neue Mühle', grindStep: 0.05, notes: '', active: true, createdAt: new Date().toISOString() });
+      settings.grinderId = g.id; saveSettings(); st.scrollTop = false; render();
+    },
+    exportJson: function () {
+      download('espresso-dialin-' + today() + '.json', JSON.stringify({ format: 'espresso-dialin', version: 1, exportedAt: new Date().toISOString(), tables: db }, null, 1), 'application/json');
+    },
+    exportCsv: function () {
+      var cols = ['createdAt', 'bean', 'roaster', 'doseIn', 'grind', 'timeS', 'yieldOut', 'ratio', 'tempC', 'drink', 'milkMl', 'rating', 'balance', 'body', 'sweetness', 'flavors', 'notes'];
+      var lines = [cols.join(';')];
+      all('Shots').sort(function (a, b) { return a.createdAt < b.createdAt ? -1 : 1; }).forEach(function (s) {
+        var b = get('Beans', s.beanId) || {}; var r = L.ratioOf(s);
+        var o = Object.assign({}, s, { bean: b.name, roaster: b.roaster, ratio: r ? r.toFixed(2) : '' });
+        lines.push(cols.map(function (c) { var v = o[c]; v = v == null ? '' : String(v); if (isNum(o[c])) v = v.replace('.', ','); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(';'));
+      });
+      download('espresso-shots-' + today() + '.csv', '\ufeff' + lines.join('\n'), 'text/csv');
+    }
+  };
+  function download(name, content, type) {
+    var url = URL.createObjectURL(new Blob([content], { type: type + ';charset=utf-8' }));
+    var a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  }
+
+  function saveBean(f) {
+    var id = f.id.value;
+    var row = {
+      id: id || uid('bean'), name: f.name.value.trim(), roaster: f.roaster.value.trim(), origin: f.origin.value.trim(),
+      process: f.process.value, roastLevel: parseNum(f.roastLevel.value), composition: f.composition.value.trim(),
+      roasterNotes: f.roasterNotes.value.trim(), notes: f.notes.value.trim(), isDailyDriver: f.isDailyDriver.checked,
+      decaf: f.decaf.checked, archived: f.archived ? f.archived.checked : false
+    };
+    if (!row.name) return toast('Name fehlt', true);
+    if (row.isDailyDriver) all('Beans').forEach(function (b) { if (b.id !== row.id && b.isDailyDriver) put('Beans', { id: b.id, isDailyDriver: false }, { noSync: true }); });
+    if (!id) {
+      Object.assign(row, { referenceShotId: '', nextGrind: null, createdAt: new Date().toISOString() });
+      put('Beans', row);
+      if (f.roastDate.value || f.weightG.value) put('Bags', { id: uid('bag'), beanId: row.id, roastDate: f.roastDate.value, openedDate: today(), weightG: parseNum(f.weightG.value), priceEur: null, status: 'offen', notes: '', createdAt: new Date().toISOString() });
+    } else put('Beans', row);
+    toast('Bohne gespeichert'); go('#/bean/' + row.id);
+  }
+
+  function saveShot(f) {
+    stopStopwatch();
+    var beanId = f.beanId.value;
+    var bagId = f.bagId ? f.bagId.value : '';
+    var bag = get('Bags', bagId);
+    var rating = parseNum(f.rating.value);
+    var shot = {
+      id: uid('shot'), beanId: beanId, bagId: bagId, sessionId: st.form.sessionId, grinderId: settings.grinderId || '',
+      createdAt: new Date().toISOString(), doseIn: parseNum(f.doseIn.value), grind: parseNum(f.grind.value),
+      timeS: parseNum(f.timeS.value), yieldOut: parseNum(f.yieldOut.value),
+      tempC: settings.showTemp && f.tempC ? parseNum(f.tempC.value) : null,
+      drink: st.form.drink || '', milkMl: st.form.drink === 'milk' ? parseNum(f.milkMl.value) : null,
+      rating: rating > 0 ? rating : null, balance: st.form.balance, body: st.form.body, sweetness: st.form.sweetness,
+      flavors: st.form.flavors.join(', '), notes: f.notes.value.trim(),
+      roastAgeDays: bag ? daysSince(bag.roastDate) : null, source: 'app'
+    };
+    put('Shots', shot);
+    var b = get('Beans', beanId);
+    var upd = { id: beanId, nextGrind: null };
+    if (f.makeRef.checked || !b.referenceShotId || !get('Shots', b.referenceShotId)) upd.referenceShotId = shot.id;
+    put('Beans', upd);
+    toast('Shot gespeichert');
+    go(st.form.sessionId ? '#/session/' + st.form.sessionId : '#/bean/' + beanId);
+  }
+
+  function importFile(input) {
+    var file = input.files[0]; if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      try {
+        var data = JSON.parse(reader.result);
+        var rows, n = 0;
+        if (Array.isArray(data)) {
+          rows = L.legacyToRows(data, { grinderId: settings.grinderId });
+        } else if (data && data.format === 'espresso-dialin' && data.tables) {
+          rows = data.tables;
+        } else throw new Error('Unbekanntes Format');
+        Object.keys(rows).forEach(function (t) {
+          if (!db[t]) return;
+          rows[t].forEach(function (r) {
+            var i = db[t].findIndex(function (x) { return x.id === r.id; });
+            if (i >= 0) db[t][i] = r; else db[t].push(r);
+            enqueue(t, r); n++;
+          });
+        });
+        // nur ein Daily Driver
+        var dd = all('Beans').filter(function (b) { return b.isDailyDriver; });
+        dd.slice(1).forEach(function (b) { b.isDailyDriver = false; b.updatedAt = Date.now(); enqueue('Beans', b); });
+        saveDb(); scheduleSync();
+        toast(n + ' Einträge importiert'); go('#/');
+      } catch (e) { toast('Import fehlgeschlagen: ' + e.message, true); }
+    };
+    reader.readAsText(file);
+  }
+
+  /* ---------------- Events ---------------- */
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-action]'); if (!el) return;
+    // Buttons innerhalb einer klickbaren Karte sollen die Karte nicht öffnen
+    if (el.tagName !== 'BUTTON' && e.target.closest('[data-stop]') && !e.target.closest('button')) return;
+    e.preventDefault(); e.stopPropagation();
+    var fn = actions[el.getAttribute('data-action')]; if (fn) fn(el.dataset, el);
+  });
+  document.addEventListener('input', function (e) {
+    var k = e.target.getAttribute('data-input'); if (!k) return;
+    if (k === 'listQuery') { st.listQuery = e.target.value; var pos = e.target.selectionStart; st.scrollTop = false; render(); var q = $('#q'); q.focus(); try { q.setSelectionRange(pos, pos); } catch (x) {} }
+    if (k === 'ratio') updateRatio();
+    if (k === 'rating') { var v = parseNum(e.target.value); var o = $('#rating-out'); o.textContent = v > 0 ? num(v, 1) + ' / 10' : '— / 10'; }
+  });
+  document.addEventListener('change', function (e) {
+    var k = e.target.getAttribute('data-change'); if (!k) return;
+    if (k === 'listSort') { st.listSort = e.target.value; render(); }
+    if (k === 'shotBean') go('#/shot?bean=' + e.target.value);
+    if (k === 'showTemp') { settings.showTemp = e.target.checked; saveSettings(); }
+    if (k === 'finer') { settings.smallerIsFiner = e.target.checked; saveSettings(); }
+    if (k === 'importFile') importFile(e.target);
+  });
+  document.addEventListener('submit', function (e) {
+    var f = e.target; var k = f.getAttribute('data-submit'); if (!k) return;
+    e.preventDefault();
+    if (k === 'saveBean') saveBean(f);
+    if (k === 'saveShot') saveShot(f);
+  });
+  window.addEventListener('hashchange', render);
+  window.addEventListener('online', function () { syncNow(); });
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') syncNow(); });
+
+  /* ---------------- Start ---------------- */
+  load();
+  render();
+  setStatus(configured() ? (outbox.length ? 'pending' : 'ok') : 'local');
+  syncNow();
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
+  window.__edi = { get db() { return db; }, get outbox() { return outbox; }, settings: function () { return settings; } };
+})();
