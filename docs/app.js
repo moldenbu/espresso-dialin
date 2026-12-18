@@ -45,6 +45,12 @@
       put('Equipment', { id: 'eq_grinder1', type: 'grinder', name: 'Varia VS3', grindStep: 0.05, notes: '', active: true, createdAt: new Date().toISOString() });
     }
     if (!settings.grinderId) settings.grinderId = 'eq_grinder1';
+    if (!settings.machineId) settings.machineId = 'eq_machine';
+    if (!settings.migFirstDrop) {
+      var pm = get('Equipment', 'eq_machine');
+      if (pm && !isNum(pm.firstDropS)) put('Equipment', { id: pm.id, firstDropS: 10 }, { noSync: true });
+      settings.migFirstDrop = true;
+    }
     saveSettings();
   }
   function saveDb() { localStorage.setItem(K.db, JSON.stringify(db)); localStorage.setItem(K.out, JSON.stringify(outbox)); }
@@ -74,6 +80,8 @@
   function currentBag(beanId) { var bs = bagsOf(beanId); return bs.find(function (b) { return b.status !== 'leer'; }) || bs[0] || null; }
   function openSession(beanId) { return all('Sessions').find(function (s) { return s.beanId === beanId && s.status === 'offen'; }) || null; }
   function grinder() { return get('Equipment', settings.grinderId) || all('Equipment').find(function (e) { return e.type === 'grinder'; }) || null; }
+  function machine() { return get('Equipment', settings.machineId) || all('Equipment').find(function (e) { return e.type === 'machine'; }) || null; }
+  function firstDrop() { var m = machine(); return m && isNum(m.firstDropS) ? m.firstDropS : null; }
   function grindStep() { var g = grinder(); return (g && g.grindStep) || 0.05; }
   function lastActivity(bean) { var s = shotsOf(bean.id)[0]; return Math.max(bean.updatedAt || 0, s ? new Date(s.createdAt).getTime() : 0); }
   function shotsById() { var m = {}; db.Shots.forEach(function (s) { m[s.id] = s; }); return m; }
@@ -286,7 +294,7 @@
     var bits = [
       '<span class="amber mono">' + fixed(s.grind, 2) + '</span>',
       num(s.doseIn, 1) + ' g → ' + (isNum(s.yieldOut) ? num(s.yieldOut, 1) + ' g' : '—') + (ratio ? ' (1:' + num(ratio, 1) + ')' : ''),
-      isNum(s.timeS) ? num(s.timeS, 1) + ' s' : '',
+      isNum(s.timeS) ? num(s.timeS, 1) + ' s' + (isNum(s.firstDropS) && s.timeS > s.firstDropS ? ' (' + num(s.timeS - s.firstDropS, 1) + ' s Fluss)' : '') : '',
       settings.showTemp && isNum(s.tempC) ? num(s.tempC, 1) + ' °C' : '',
       s.drink === 'milk' ? '🥛' + (s.milkMl ? s.milkMl + ' ml' : '') : ''
     ].filter(Boolean).join(' · ');
@@ -386,7 +394,8 @@
     h += '<div class="field"><div class="row between"><label style="margin:0">Bezugszeit (s)</label><span id="sw-live" class="mono amber small hidden">0,0 s</span></div>' +
       '<div class="row" style="margin-top:.35rem"><div class="stepper" style="flex:1"><button type="button" data-action="step" data-f="timeS" data-d="-1" data-p="1">−</button>' +
       '<input name="timeS" type="number" inputmode="decimal" step="0.1" value="" placeholder="—"><button type="button" data-action="step" data-f="timeS" data-d="1" data-p="1">+</button></div>' +
-      '<button type="button" id="sw-btn" class="btn amber" data-action="stopwatch" style="min-width:6rem">▶ Start</button></div></div>';
+      '<button type="button" id="sw-btn" class="btn amber" data-action="stopwatch" style="min-width:6rem">▶ Start</button></div>' +
+      (firstDrop() ? '<div class="tiny muted" style="margin-top:.3rem">Gesamtzeit ab Bezugsstart. ' + esc(machine().name) + ': erster Tropfen nach ' + num(firstDrop(), 1) + ' s.</div>' : '') + '</div>';
     h += '<div class="grid2">' + stepper('Out (g)', 'yieldOut', v.yieldOut, 0.5, 1, '', '<span id="ratio" class="tiny mono muted"></span>') +
       (settings.showTemp ? stepper('Temp (°C)', 'tempC', v.tempC, 0.5, 1) : '<div class="field"><label>Getränk</label><div class="seg" data-group="drink">' +
         '<button type="button" data-action="seg" data-g="drink" data-v="espresso"' + (v.drink === 'espresso' ? ' class="on"' : '') + '>Pur</button>' +
@@ -425,7 +434,15 @@
     if (!st.sw) {
       var t0 = performance.now();
       live.classList.remove('hidden'); btn.textContent = '■ Stopp'; btn.classList.remove('amber'); btn.classList.add('danger');
-      st.sw = setInterval(function () { var s = (performance.now() - t0) / 1000; live.textContent = s.toFixed(1).replace('.', ',') + ' s'; f.timeS.value = s.toFixed(1); }, 100);
+      var fd = firstDrop();
+      st.sw = setInterval(function () {
+        var s = (performance.now() - t0) / 1000;
+        var de = function (x) { return x.toFixed(1).replace('.', ','); };
+        if (fd && s < fd) { live.textContent = 'Vorlauf ' + de(s) + ' s · Tropfen in ' + de(fd - s) + ' s'; live.className = 'mono small muted'; }
+        else if (fd) { live.textContent = '💧 Fluss ' + de(s - fd) + ' s · gesamt ' + de(s) + ' s'; live.className = 'mono small amber'; }
+        else live.textContent = de(s) + ' s';
+        f.timeS.value = s.toFixed(1);
+      }, 100);
       if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { st.wake = w; }).catch(function () {});
     } else { stopStopwatch(); toast('Zeit übernommen'); }
   }
@@ -463,7 +480,7 @@
   /* ---------------- Ansicht: Einstellungen ---------------- */
   function viewSettings() {
     var grinders = all('Equipment').filter(function (e) { return e.type === 'grinder'; });
-    var machine = all('Equipment').find(function (e) { return e.type === 'machine'; });
+    var machines = all('Equipment').filter(function (e) { return e.type === 'machine'; });
     var s = sps();
     var h = '<div class="stack">';
     h += '<h3 style="margin-top:0">Google Sheet</h3><div class="field stack">' +
@@ -473,7 +490,13 @@
       '<div class="tiny muted">' + (settings.lastSync ? 'Letzter Sync: ' + dateText(new Date(settings.lastSync).toISOString()) : 'Noch nie synchronisiert') + ' · ' + outbox.length + ' Änderungen offen</div></div>';
 
     h += '<h3>Equipment</h3><div class="field stack">' +
-      '<div><label class="lbl">Maschine</label><input class="input" id="set-machine" value="' + esc(machine ? machine.name : '') + '"></div>';
+      machines.map(function (m) {
+        return '<div class="row"><div style="flex:1"><label class="lbl">Maschine</label><input class="input" data-machine-name="' + esc(m.id) + '" value="' + esc(m.name) + '"></div>' +
+          '<div style="width:6rem"><label class="lbl">1. Tropfen (s)</label><input class="input" type="number" inputmode="decimal" step="0.5" data-machine-drop="' + esc(m.id) + '" value="' + esc(isNum(m.firstDropS) ? m.firstDropS : '') + '"></div>' +
+          '<div style="padding-top:1.3rem"><input type="radio" name="activeMachine" value="' + esc(m.id) + '"' + ((settings.machineId === m.id || machines.length === 1) ? ' checked' : '') + ' title="aktive Maschine"></div></div>';
+      }).join('') +
+      '<button class="btn sm ghost" data-action="addMachine">＋ Maschine</button>' +
+      '<div class="tiny muted">„1. Tropfen“ = Sekunden vom Bezugsstart bis der erste Tropfen kommt. Die Stoppuhr zeigt damit Vorlauf und Fließzeit getrennt.</div>';
     grinders.forEach(function (g) {
       h += '<div class="row"><div style="flex:1"><label class="lbl">Mühle</label><input class="input" data-grinder-name="' + esc(g.id) + '" value="' + esc(g.name) + '"></div>' +
         '<div style="width:6rem"><label class="lbl">Schritt</label><input class="input" type="number" inputmode="decimal" step="0.01" data-grinder-step="' + esc(g.id) + '" value="' + esc(g.grindStep || 0.05) + '"></div>' +
@@ -573,9 +596,12 @@
       syncNow(true).then(function () { render(); });
     },
     saveEquipment: function () {
-      var m = all('Equipment').find(function (e) { return e.type === 'machine'; });
-      var mn = $('#set-machine').value.trim();
-      if (m && mn !== m.name) put('Equipment', { id: m.id, name: mn });
+      document.querySelectorAll('[data-machine-name]').forEach(function (el) {
+        var id = el.getAttribute('data-machine-name'); var m = get('Equipment', id);
+        var drop = parseNum($('[data-machine-drop="' + id + '"]').value);
+        if (m && (m.name !== el.value.trim() || m.firstDropS !== drop)) put('Equipment', { id: id, name: el.value.trim(), firstDropS: drop });
+      });
+      var rm = $('input[name="activeMachine"]:checked'); if (rm) settings.machineId = rm.value;
       document.querySelectorAll('[data-grinder-name]').forEach(function (el) {
         var id = el.getAttribute('data-grinder-name'); var g = get('Equipment', id);
         var step = parseNum($('[data-grinder-step="' + id + '"]').value) || 0.05;
@@ -583,6 +609,10 @@
       });
       var r = $('input[name="activeGrinder"]:checked'); if (r) settings.grinderId = r.value;
       saveSettings(); toast('Equipment gespeichert'); render();
+    },
+    addMachine: function () {
+      var m = put('Equipment', { id: uid('eq'), type: 'machine', name: 'Neue Maschine', grindStep: null, firstDropS: null, notes: '', active: true, createdAt: new Date().toISOString() });
+      settings.machineId = m.id; saveSettings(); st.scrollTop = false; render();
     },
     addGrinder: function () {
       var g = put('Equipment', { id: uid('eq'), type: 'grinder', name: 'Neue Mühle', grindStep: 0.05, notes: '', active: true, createdAt: new Date().toISOString() });
@@ -633,7 +663,7 @@
     var bag = get('Bags', bagId);
     var rating = parseNum(f.rating.value);
     var shot = {
-      id: uid('shot'), beanId: beanId, bagId: bagId, sessionId: st.form.sessionId, grinderId: settings.grinderId || '',
+      id: uid('shot'), beanId: beanId, bagId: bagId, sessionId: st.form.sessionId, grinderId: settings.grinderId || '', machineId: (machine() || {}).id || '', firstDropS: firstDrop(),
       createdAt: new Date().toISOString(), doseIn: parseNum(f.doseIn.value), grind: parseNum(f.grind.value),
       timeS: parseNum(f.timeS.value), yieldOut: parseNum(f.yieldOut.value),
       tempC: settings.showTemp && f.tempC ? parseNum(f.tempC.value) : null,

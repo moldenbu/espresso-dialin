@@ -117,4 +117,10 @@ Unter **Equipment** ist **Varia VS3** mit Schrittweite **0,05** eingetragen, „
 | Seite zeigt 404 | Pages noch nicht aktiv | Schritt 2 prüfen, 2 Minuten warten |
 | App zeigt alte Version | iPhone-Cache | App schließen und neu öffnen (zweimal) |
 
+## Update: Zeit bis zum ersten Tropfen (18.12.2026)
+
+Unter **Einstellungen → Equipment** hat jede Maschine jetzt das Feld **„1. Tropfen (s)“** (Profitec Go: 10 s voreingestellt). Die Stoppuhr zeigt damit erst den Vorlauf mit Countdown, dann die Fließzeit. Gespeichert wird die Gesamtzeit; in der Shot-Liste steht die Fließzeit in Klammern.
+
+Damit das Feld auch im Sheet landet, einmal den Code in Apps Script ersetzen (Code.gs wie in Schritt 3b neu kopieren und einfügen, speichern) und neu bereitstellen (siehe unten). Danach legt das Script neue Felder künftig selbst als Spalte an.
+
 Wird `Code.gs` später geändert: **Bereitstellen → Bereitstellungen verwalten → ✏️ Bearbeiten → Version: „Neue Version“ → Bereitstellen.** Die URL bleibt gleich.

@@ -14,10 +14,10 @@
  *      Die /exec-URL und den Token in der App unter „Einstellungen“ eintragen.
  */
 
-var SCHEMA_VERSION = 1;
+var SCHEMA_VERSION = 2;
 
 var TABLES = {
-  Equipment: ['id', 'type', 'name', 'grindStep', 'notes', 'active',
+  Equipment: ['id', 'type', 'name', 'grindStep', 'firstDropS', 'notes', 'active',
               'createdAt', 'updatedAt', 'deleted'],
   Beans:     ['id', 'roaster', 'name', 'origin', 'process', 'roastLevel', 'composition',
               'decaf', 'roasterNotes', 'notes', 'isDailyDriver', 'referenceShotId',
@@ -26,14 +26,14 @@ var TABLES = {
               'notes', 'createdAt', 'updatedAt', 'deleted'],
   Sessions:  ['id', 'beanId', 'bagId', 'goal', 'status', 'startedAt', 'endedAt',
               'bestShotId', 'summary', 'updatedAt', 'deleted'],
-  Shots:     ['id', 'beanId', 'bagId', 'sessionId', 'grinderId', 'createdAt',
+  Shots:     ['id', 'beanId', 'bagId', 'sessionId', 'grinderId', 'machineId', 'firstDropS', 'createdAt',
               'doseIn', 'grind', 'timeS', 'yieldOut', 'tempC', 'drink', 'milkMl',
               'rating', 'balance', 'body', 'sweetness', 'flavors', 'notes',
               'roastAgeDays', 'source', 'updatedAt', 'deleted']
 };
 
 // Spalten, die Google Sheets nicht in Datum/Zahl umwandeln darf.
-var TEXT_COLUMNS = ['id', 'beanId', 'bagId', 'sessionId', 'grinderId', 'referenceShotId',
+var TEXT_COLUMNS = ['id', 'beanId', 'bagId', 'sessionId', 'grinderId', 'machineId', 'referenceShotId',
                     'bestShotId', 'roastDate', 'openedDate', 'createdAt', 'startedAt',
                     'endedAt', 'flavors', 'name', 'roaster', 'notes'];
 
@@ -160,7 +160,9 @@ function sync_(changes) {
 
 function ensureSheetFast_(ss, name) {
   var sh = ss.getSheetByName(name);
-  if (!sh || sh.getLastColumn() < TABLES[name].length) sh = ensureSheet_(ss, name);
+  if (!sh) return ensureSheet_(ss, name);
+  var h = headers_(sh);
+  if (TABLES[name].some(function (c) { return h.indexOf(c) === -1; })) sh = ensureSheet_(ss, name);
   return sh;
 }
 
@@ -169,6 +171,15 @@ function headers_(sh) {
 }
 
 function upsertRows_(sh, rows) {
+  // Neue Felder der App automatisch als Spalte anlegen (kein Redeploy nötig für künftige Felder)
+  var known = headers_(sh);
+  var extra = [];
+  rows.forEach(function (row) {
+    Object.keys(row).forEach(function (k) {
+      if (known.indexOf(k) === -1 && extra.indexOf(k) === -1 && /^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(k)) extra.push(k);
+    });
+  });
+  if (extra.length) sh.getRange(1, known.length + 1, 1, extra.length).setValues([extra]);
   var headers = headers_(sh);
   var idCol = headers.indexOf('id');
   var updCol = headers.indexOf('updatedAt');

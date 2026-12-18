@@ -6,7 +6,7 @@
   var TABLES = ['Equipment', 'Beans', 'Bags', 'Sessions', 'Shots'];
   var NUMERIC = ['grindStep', 'roastLevel', 'weightG', 'priceEur', 'doseIn', 'grind', 'timeS',
     'yieldOut', 'tempC', 'milkMl', 'rating', 'balance', 'body', 'sweetness', 'roastAgeDays',
-    'updatedAt', 'nextGrind'];
+    'updatedAt', 'nextGrind', 'firstDropS'];
   var BOOL = ['active', 'decaf', 'isDailyDriver', 'archived', 'deleted'];
 
   // Zielkorridor für die Bezugszeit
@@ -65,7 +65,8 @@
         seen[r.id] = true;
         if (pend[r.id]) return;
         var l = map[r.id];
-        if (!l || (r.updatedAt || 0) >= (l.updatedAt || 0)) map[r.id] = r;
+        // Felder, die der Server (noch) nicht kennt, bleiben erhalten
+        if (!l || (r.updatedAt || 0) >= (l.updatedAt || 0)) map[r.id] = l ? Object.assign({}, l, r) : r;
         else requeue.push({ table: t, row: l }); // lokal neuer, aber nicht gesendet → nachsenden
       });
       Object.keys(map).forEach(function (id) {
