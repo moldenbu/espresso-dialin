@@ -1,0 +1,120 @@
+# Espresso Dial-In – Einrichtung in 4 Schritten
+
+Dauer: etwa 15 Minuten. Schritt 2 und 3 am Rechner, Schritt 1 und 4 am iPhone.
+
+Am Ende hast du:
+- die App unter **https://moldenbu.github.io/espresso-dialin/** auf dem iPhone-Homescreen,
+- ein Google Sheet „Espresso DB“, in dem alle Bohnen und Shots stehen.
+
+---
+
+## Schritt 1: Alte Daten retten (iPhone, 1 Minute)
+
+Deine Bohnen liegen bisher **nur auf dem iPhone**. Deshalb zuerst sichern:
+
+1. Die **alte** Espresso-App vom Homescreen öffnen.
+2. Unten auf **„Cloud & Backup“** tippen.
+3. Auf **„📥 JSON-Backup“** tippen.
+4. Im Fenster **„Laden“** bzw. **„In Dateien sichern“** wählen und z. B. in **iCloud Drive** speichern.
+   Die Datei heißt `espresso-backup-2026-12-….json`.
+
+⚠️ In der alten App **nicht** auf „Auf Start-Bohnen zurücksetzen“ tippen.
+
+---
+
+## Schritt 2: Webseite freischalten (Rechner, 2 Minuten)
+
+GitHub zeigt die App nur an, wenn das Projekt öffentlich ist (im kostenlosen Konto). Im Code stehen **keine** Daten und **keine** Passwörter, das ist also unbedenklich.
+
+1. Öffne **https://github.com/moldenbu/espresso-dialin/settings**
+2. Ganz nach unten scrollen bis **„Danger Zone“** → **„Change visibility“** → **„Change to public“** → bestätigen.
+3. Links im Menü auf **„Pages“** klicken.
+4. Bei **„Source“**: **„Deploy from a branch“** auswählen.
+5. Bei **„Branch“**: **`main`** und daneben den Ordner **`/docs`** wählen → **„Save“**.
+6. 1–2 Minuten warten, Seite neu laden. Oben steht dann *„Your site is live at https://moldenbu.github.io/espresso-dialin/“*.
+
+---
+
+## Schritt 3: Google Sheet als Datenbank (Rechner, 5–7 Minuten)
+
+### 3a. Sheet anlegen
+1. Öffne **https://sheets.new** (legt ein leeres Google Sheet an).
+2. Oben links auf „Unbenannte Tabelle“ klicken und **„Espresso DB“** nennen.
+
+### 3b. Code einfügen
+1. Im Sheet oben: **Erweiterungen → Apps Script**. Ein neuer Tab öffnet sich.
+2. Dort steht etwas wie `function myFunction() { }`. **Alles markieren und löschen.**
+3. In einem anderen Tab öffnen: **https://github.com/moldenbu/espresso-dialin/blob/main/backend/Code.gs**
+   Rechts oben über dem Code auf das **Kopieren-Symbol** („Copy raw file“) klicken.
+4. Zurück im Apps-Script-Tab: **einfügen** (Cmd+V / Strg+V) → oben auf das **Speichern-Symbol** 💾.
+
+### 3c. Einmal einrichten
+1. Oben in der Leiste, neben „Ausführen“, steht ein Auswahlfeld mit einem Funktionsnamen. Dort **`setup`** wählen.
+2. Auf **„▷ Ausführen“** klicken.
+3. Es kommt **„Autorisierung erforderlich“** → **„Berechtigungen überprüfen“** → dein Google-Konto wählen.
+4. Es kommt die Warnung **„Google hat diese App nicht überprüft“**. Das ist normal, es ist dein eigenes Script:
+   **„Erweitert“** → **„Zu Unbenanntes Projekt wechseln (unsicher)“** → **„Zulassen“**.
+5. Unten erscheint das **Ausführungsprotokoll** mit einer Zeile
+   `API-Token für die App: 3f9a…` → diesen langen Code **kopieren** und kurz z. B. in die Notizen-App legen.
+6. Wechsle zurück zum Sheet-Tab: Unten sind jetzt die Blätter **Equipment, Beans, Bags, Sessions, Shots** angelegt.
+
+### 3d. Als Web-App veröffentlichen
+1. Im Apps-Script-Tab rechts oben: **„Bereitstellen“ → „Neue Bereitstellung“**.
+2. Links beim Zahnrad ⚙️ **„Web-App“** auswählen.
+3. Einstellen:
+   - Beschreibung: `Espresso`
+   - **Ausführen als: Ich**
+   - **Zugriff: Jeder**
+4. **„Bereitstellen“** klicken.
+5. Es erscheint eine **Web-App-URL**, die auf **`/exec`** endet → **kopieren** und ebenfalls in die Notizen legen.
+
+„Zugriff: Jeder“ heißt nicht, dass jeder deine Daten sieht: Ohne den Token aus 3c gibt das Script nichts heraus.
+
+---
+
+## Schritt 4: App aufs iPhone (3 Minuten)
+
+### 4a. Installieren
+1. Am iPhone in **Safari** öffnen: **https://moldenbu.github.io/espresso-dialin/**
+2. Unten auf **Teilen** (Quadrat mit Pfeil) → **„Zum Home-Bildschirm“** → **„Hinzufügen“**.
+3. Ab jetzt die App **immer über das neue Icon** starten (die Tasse auf dunklem Grund).
+
+### 4b. Mit dem Sheet verbinden
+1. In der App unten rechts auf **„Einstellungen“**.
+2. **Web-App-URL**: die `/exec`-Adresse aus 3d einfügen.
+3. **API-Token**: den Code aus 3c einfügen.
+4. **„Speichern & testen“** antippen. Oben rechts muss **„✓ Synchron“** stehen.
+
+Tipp: URL und Token am Rechner in die Notizen-App schreiben, dann sind sie über iCloud direkt am iPhone zum Kopieren da.
+
+### 4c. Alte Daten importieren
+1. Weiter unten in den Einstellungen bei **„Backup aus alter App importieren“** auf **„Datei auswählen“**.
+2. Die Datei aus Schritt 1 wählen.
+3. Es erscheint „… Einträge importiert“, die Bohnenliste ist wieder da.
+4. Nach ein paar Sekunden stehen die Daten auch im Google Sheet.
+
+### 4d. Mühle prüfen
+Unter **Equipment** ist **Varia VS3** mit Schrittweite **0,05** eingetragen, „Kleinere Zahl = feiner“ ist aktiv. Passt das, musst du nichts tun.
+
+**Fertig.** Das alte Homescreen-Icon kannst du löschen, sobald alles da ist.
+
+---
+
+## So benutzt du die App
+
+- **Shot loggen:** In der Liste auf **„☕ Shot“** bei der Bohne. Werte stehen schon vom letzten Mal drin. Stoppuhr starten, Ertrag eintragen, kurz Geschmack antippen (sauer/bitter, Körper, Süße), speichern.
+- **Neue Bohne einstellen:** Bohne öffnen → **„🎯 Dial-In starten“** → die App schlägt ein Startrezept vor und nach jedem Shot den nächsten Schritt. Wenn es passt: **„✓ Gefunden“**, dann ist das dein Referenzrezept.
+- **± in der Liste** merkt sich nur den Mahlgrad für den nächsten Shot.
+- **Neue Packung** derselben Bohne: Bohne öffnen → „Neue Packung“ mit Röstdatum.
+- Oben rechts siehst du den Sync: **„✓ Synchron“** = alles im Sheet, **„x offen“** = wird gleich gesendet, **„⚠︎ Offline“** = wird nachgeholt, sobald Netz da ist.
+
+## Wenn etwas nicht klappt
+
+| Anzeige | Ursache | Lösung |
+|---|---|---|
+| „⚠︎ Token falsch“ | Token nicht vollständig kopiert | In Apps Script erneut `setup` ausführen, Token neu kopieren |
+| „⚠︎ Offline“ trotz Internet | URL falsch oder Zugriff nicht „Jeder“ | URL muss auf `/exec` enden; Bereitstellung prüfen (3d) |
+| Seite zeigt 404 | Pages noch nicht aktiv | Schritt 2 prüfen, 2 Minuten warten |
+| App zeigt alte Version | iPhone-Cache | App schließen und neu öffnen (zweimal) |
+
+Wird `Code.gs` später geändert: **Bereitstellen → Bereitstellungen verwalten → ✏️ Bearbeiten → Version: „Neue Version“ → Bereitstellen.** Die URL bleibt gleich.
