@@ -1,5 +1,5 @@
 /* Service Worker: App-Dateien offline verfügbar machen. Daten laufen über localStorage + Sync. */
-var CACHE = 'edi-v2';
+var CACHE = 'edi-v3';
 var FILES = ['./', 'index.html', 'app.css', 'logic.js', 'app.js', 'manifest.webmanifest',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 

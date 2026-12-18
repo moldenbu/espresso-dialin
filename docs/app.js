@@ -150,6 +150,7 @@
     if (path[0] === 'shot') return { name: 'shot', q: q };
     if (path[0] === 'session' && path[1]) return { name: 'session', id: path[1], q: q };
     if (path[0] === 'settings') return { name: 'settings', q: q };
+    if (path[0] === 'report') return { name: 'report', q: q };
     return { name: 'list', q: q };
   }
   function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
@@ -165,10 +166,12 @@
     else if (r.name === 'shot') { html = viewShot(r.q); title = 'Shot erfassen'; back = r.q.session ? '#/session/' + r.q.session : (r.q.bean ? '#/bean/' + r.q.bean : '#/'); }
     else if (r.name === 'session') { var s = get('Sessions', r.id); if (!s) return go('#/'); html = viewSession(s); title = 'Dial-In'; back = '#/bean/' + s.beanId; }
     else if (r.name === 'settings') { html = viewSettings(); title = 'Einstellungen'; }
+    else if (r.name === 'report') { html = viewReport(); title = 'Report'; }
     $('#title').innerHTML = (back ? '<button class="back" data-action="nav" data-to="' + back + '">‹</button>' : '<span>☕</span>') + '<span>' + esc(title.length > 26 ? title.slice(0, 25) + '…' : title) + '</span>';
     $('#view').innerHTML = html;
     $('#nav-list').classList.toggle('on', r.name === 'list' || r.name === 'bean');
     $('#nav-settings').classList.toggle('on', r.name === 'settings');
+    $('#nav-report').classList.toggle('on', r.name === 'report');
     if (r.name === 'shot') afterShotRender();
     if (st.scrollTop !== false) window.scrollTo(0, 0);
     st.scrollTop = true;
@@ -182,7 +185,7 @@
     var beans = all('Beans').filter(function (b) {
       if (!!b.archived !== showArchived) return false;
       if (!q) return true;
-      return [b.name, b.roaster, b.origin, b.notes, b.roasterNotes].join(' ').toLowerCase().indexOf(q) !== -1;
+      return [b.name, b.roaster, b.origin, b.notes, b.roasterNotes, b.composition].join(' ').toLowerCase().indexOf(q) !== -1;
     });
     var info = {};
     beans.forEach(function (b) { info[b.id] = { ref: refShot(b), act: lastActivity(b) }; });
@@ -251,7 +254,9 @@
     h += '<div class="card"><div class="row between"><div>' +
       (meta.length ? '<div class="small muted">' + esc(meta.join(' · ')) + '</div>' : '<div class="small muted">Keine Details. <a href="#/bean/' + esc(b.id) + '/edit" style="color:var(--p300)">Röster, Herkunft, Röstgrad ergänzen</a></div>') +
       (b.roasterNotes ? '<div class="small" style="margin-top:.3rem">Röster: ' + esc(b.roasterNotes) + '</div>' : '') +
+      (b.roasterRecipe ? '<div class="small" style="margin-top:.3rem">📋 Röster-Rezept: ' + esc(b.roasterRecipe) + '</div>' : '') +
       (b.notes ? '<div class="small" style="margin-top:.3rem">💬 ' + esc(b.notes) + '</div>' : '') +
+      (/^https?:\/\//.test(b.infoSource || '') ? '<div class="tiny" style="margin-top:.3rem"><a href="' + esc(b.infoSource) + '" target="_blank" rel="noopener" style="color:var(--p300)">Quelle: ' + esc(b.infoSource.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]) + '</a></div>' : '') +
       '</div><button class="btn sm" data-action="nav" data-to="#/bean/' + esc(b.id) + '/edit">Bearbeiten</button></div></div>';
 
     h += '<h3>Referenzrezept</h3>';
@@ -333,6 +338,107 @@
       '<div class="tiny muted">Mahlgrad je Shot (alt → neu), Punktfarbe = Bewertung</div>';
   }
 
+  /* ---------------- Ansicht: Report ---------------- */
+  function robustaPct(c) {
+    c = String(c || ''); if (!c) return null;
+    var m = c.match(/(\d+)\s*%\s*(Robusta|Conilon|Canephora)/i); if (m) return +m[1];
+    m = c.match(/(\d+)\s*%\s*Arabica/i); if (m) return 100 - m[1];
+    if (/überwiegend robusta|hoher robusta/i.test(c)) return 70;
+    if (/1\/3 robusta/i.test(c)) return 33;
+    if (/^arabica/i.test(c.trim())) return 0;
+    return null;
+  }
+  function beanScore(b) {
+    var r = refShot(b); var best = shotsOf(b.id).reduce(function (m, s) { return isNum(s.rating) && s.rating > m ? s.rating : m; }, 0);
+    return r && isNum(r.rating) && r.rating > 0 ? Math.max(r.rating, best) : (best || null);
+  }
+  function hbars(items, opts) {
+    opts = opts || {};
+    if (!items.length) return '<div class="small muted">Noch zu wenig Daten.</div>';
+    var max = opts.max || Math.max.apply(null, items.map(function (i) { return i.v; }));
+    return '<div class="hbars">' + items.map(function (i) {
+      var w = Math.max(2, Math.round(i.v / max * 100));
+      return '<div class="hb" title="' + esc(i.label + ': ' + i.text) + '"><div class="hb-l">' + (i.href ? '<a href="' + esc(i.href) + '">' + esc(i.label) + '</a>' : esc(i.label)) +
+        (i.sub ? '<span class="tiny muted"> ' + esc(i.sub) + '</span>' : '') + '</div>' +
+        '<div class="hb-t"><div class="hb-f" style="width:' + w + '%"></div></div><div class="hb-v">' + esc(i.text) + '</div></div>';
+    }).join('') + '</div>';
+  }
+  function groupAvg(beans, keyFn, order) {
+    var g = {};
+    beans.forEach(function (b) { var k = keyFn(b); if (k == null || k === '') return; (g[k] = g[k] || []).push(b.score); });
+    var keys = order ? order.filter(function (k) { return g[k]; }) : Object.keys(g);
+    return keys.map(function (k) { var a = g[k]; var m = a.reduce(function (s, x) { return s + x; }, 0) / a.length; return { label: k, v: m, text: fixed(m, 1), sub: '(' + a.length + ')' }; });
+  }
+  var NOTE_WORDS = [['Schokolade', /schoko|kakao|bitterschok|zartbitter/i], ['Nuss', /nuss|mandel|walnuss|macadamia|nougat|marzipan/i], ['Karamell', /karamell|toffee|kandis|honig|dattel/i],
+    ['Beere/Frucht', /beere|kirsche|frucht|apfel|grapefruit/i], ['Zitrus', /zitrus|zitron|grapefruit/i], ['Würzig/Rauch', /würz|rauch|gewürz|süßholz|erdig|herb/i], ['Säurearm', /wenig säure|säurearm|sehr wenig säure/i]];
+  function weekStart(d) { var x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+  function weekChart(shots) {
+    var W = 320, H = 110, P = 16, n = 12, now = weekStart(Date.now()), counts = [];
+    for (var i = n - 1; i >= 0; i--) { var s = new Date(now); s.setDate(s.getDate() - 7 * i); counts.push({ start: s, c: 0 }); }
+    shots.forEach(function (sh) { var t = weekStart(sh.createdAt).getTime(); counts.forEach(function (w) { if (w.start.getTime() === t) w.c++; }); });
+    var max = Math.max(1, Math.max.apply(null, counts.map(function (w) { return w.c; })));
+    var bw = (W - 2 * P) / n;
+    var bars = counts.map(function (w, i) {
+      var h = w.c ? Math.max(3, w.c / max * (H - 2 * P)) : 0, x = P + i * bw + 2, y = H - P - h;
+      var lab = 'KW ab ' + w.start.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) + ': ' + w.c + ' Shots';
+      return '<g><title>' + esc(lab) + '</title><rect x="' + (P + i * bw) + '" y="0" width="' + bw + '" height="' + H + '" fill="transparent"/>' +
+        (h ? '<path d="M' + x + ',' + (H - P) + 'v' + (-(h - 4)) + 'q0,-4 4,-4h' + (bw - 12) + 'q4,0 4,4v' + (h - 4) + 'z" fill="#5ca0c4"/>' : '') +
+        (w.c ? '<text x="' + (x + (bw - 4) / 2) + '" y="' + (y - 3) + '" fill="#cbd5e1" font-size="9" text-anchor="middle">' + w.c + '</text>' : '') + '</g>';
+    }).join('');
+    return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '">' + '<line x1="' + P + '" x2="' + (W - P) + '" y1="' + (H - P) + '" y2="' + (H - P) + '" stroke="#255068"/>' + bars +
+      '<text x="' + P + '" y="' + (H - 3) + '" fill="#94a3b8" font-size="9">vor 12 Wo.</text><text x="' + (W - P) + '" y="' + (H - 3) + '" fill="#94a3b8" font-size="9" text-anchor="end">diese Woche</text></svg>';
+  }
+  function viewReport() {
+    var shots = all('Shots'), beans = all('Beans');
+    if (!shots.length) return '<div class="empty">Noch keine Shots. Sobald du Shots loggst, siehst du hier deine Auswertung.</div>';
+    var rated = beans.map(function (b) { return Object.assign({}, b, { score: beanScore(b) }); }).filter(function (b) { return isNum(b.score) && b.score > 0; });
+    var ratedShots = shots.filter(function (s) { return isNum(s.rating) && s.rating > 0; });
+    var avg = ratedShots.length ? ratedShots.reduce(function (s, x) { return s + x.rating; }, 0) / ratedShots.length : null;
+    var last30 = shots.filter(function (s) { return s.source !== 'import' && Date.now() - new Date(s.createdAt).getTime() < 30 * 864e5; }).length;
+    var sess = all('Sessions').filter(function (s) { return s.status !== 'offen'; });
+    var spS = sess.length ? sess.map(function (s) { return shots.filter(function (x) { return x.sessionId === s.id; }).length; }) : [];
+    var h = '<div class="stack">';
+    h += '<div class="kpis">' + kpi('Shots', shots.length) + kpi('Bohnen', rated.length + ' / ' + beans.length, 'bewertet') + kpi('Ø Note', fixed(avg, 1)) + kpi('30 Tage', last30, 'Shots') + '</div>';
+
+    // Geschmacksprofil
+    var top = rated.slice().sort(function (a, b) { return b.score - a.score; });
+    var good = top.filter(function (b) { return b.score >= 8; });
+    var words0 = NOTE_WORDS.map(function (w) {
+      var withW = rated.filter(function (b) { return w[1].test(b.roasterNotes || ''); });
+      var gw = good.filter(function (b) { return w[1].test(b.roasterNotes || ''); });
+      return { label: w[0], v: withW.length ? withW.reduce(function (s, b) { return s + b.score; }, 0) / withW.length : 0, n: withW.length, g: gw.length };
+    }).filter(function (w) { return w.n >= 2; }).sort(function (a, b) { return b.v - a.v; });
+    var words = words0;
+    var rb = groupAvg(rated, function (b) { var p = robustaPct(b.composition); return p == null ? null : p === 0 ? '100 % Arabica' : p <= 25 ? 'bis 25 % Robusta' : p < 50 ? '26–49 % Robusta' : 'ab 50 % Robusta'; }, ['100 % Arabica', 'bis 25 % Robusta', '26–49 % Robusta', 'ab 50 % Robusta']);
+    var rl = groupAvg(rated, function (b) { return b.roastLevel ? ROAST[b.roastLevel] : null; }, ROAST.slice(1));
+    var big = function (x) { return +x.sub.replace(/\D/g, '') >= 3; };
+    var bestRb = rb.filter(big).sort(function (a, b) { return b.v - a.v; })[0], bestRl = rl.filter(big).sort(function (a, b) { return b.v - a.v; })[0];
+    var milk = shots.filter(function (s) { return s.drink === 'milk'; }).length;
+    var prof = [];
+    var wTop = words.filter(function (w) { return w.n >= 3; });
+    if (wTop[0]) prof.push('Am besten schneiden Bohnen mit <b>' + esc(wTop.slice(0, 2).map(function (w) { return w.label; }).join(' und ')) + '</b> in den Röster-Notizen ab');
+    if (bestRl) prof.push('Röstgrad <b>' + esc(bestRl.label) + '</b> liegt vorn (Ø ' + bestRl.text + ')');
+    if (bestRb) prof.push('Bei der Mischung gewinnt <b>' + esc(bestRb.label) + '</b> (Ø ' + bestRb.text + ')');
+    var withDrink = shots.filter(function (s) { return s.drink; }).length;
+    if (withDrink >= 3) prof.push('Bei ' + milk + ' von ' + withDrink + ' Shots mit Angabe trinkst du mit Milch');
+    h += '<h3>Dein Geschmacksprofil</h3><div class="card"><ul class="prof">' + prof.map(function (p) { return '<li>' + p + '</li>'; }).join('') + '</ul>' +
+      '<div class="tiny muted">Abgeleitet aus deinen Bewertungen und den Röster-Angaben. Je mehr Bohnen Details haben, desto genauer.</div></div>';
+    h += '<h3>Aromen der Röster vs. deine Note</h3><div class="card">' + hbars(words.map(function (w) { return { label: w.label, v: w.v, text: fixed(w.v, 1), sub: '(' + w.n + ')' }; }), { max: 10 }) + '</div>';
+    h += '<div class="grid2r"><div><h3>Nach Röstgrad</h3><div class="card">' + hbars(rl, { max: 10 }) + '</div></div>' +
+      '<div><h3>Nach Robusta-Anteil</h3><div class="card">' + hbars(rb, { max: 10 }) + '</div></div></div>';
+
+    h += '<h3>Top 10 Bohnen</h3><div class="card">' + hbars(top.slice(0, 10).map(function (b) { return { label: b.name, sub: b.roaster ? '· ' + b.roaster.replace(/ \(.*\)/, '') : '', v: b.score, text: fixed(b.score, 1), href: '#/bean/' + b.id }; }), { max: 10 }) + '</div>';
+    var ro = groupAvg(rated, function (b) { return (b.roaster || '').replace(/ \(.*\)/, '') || null; }).filter(function (r) { return r.sub !== '(1)' || rated.length < 15; }).sort(function (a, b) { return b.v - a.v; });
+    h += '<h3>Röster-Ranking</h3><div class="card">' + hbars(ro.slice(0, 10), { max: 10 }) + '<div class="tiny muted" style="margin-top:.4rem">Ø beste Note je Bohne, in Klammern Anzahl Bohnen' + (rated.length >= 15 ? ', nur Röster mit mindestens 2 Bohnen' : '') + '.</div></div>';
+
+    h += '<h3>Shots pro Woche</h3><div class="card">' + weekChart(shots.filter(function (s) { return s.source !== 'import'; })) + '<div class="tiny muted">Ohne die beim Import angelegten Referenzrezepte (die haben kein echtes Datum).</div></div>';
+    var times = shots.map(function (s) { return s.timeS; }).filter(isNum), ratios = shots.map(function (s) { return L.ratioOf(s); }).filter(isNum);
+    h += '<h3>Dial-In</h3><div class="kpis">' + kpi('Ø Shots', spS.length ? fixed(spS.reduce(function (a, b) { return a + b; }, 0) / spS.length, 1) : '—', 'pro Dial-In') +
+      kpi('Dial-Ins', sess.length, 'abgeschlossen') + kpi('Median Zeit', times.length ? num(L.median(times), 1) + ' s' : '—') + kpi('Median Ratio', ratios.length ? '1:' + fixed(L.median(ratios), 1) : '—') + '</div>';
+    return h + '</div>';
+  }
+  function kpi(k, v, sub) { return '<div class="kpi"><div class="kpi-v">' + esc(v) + '</div><div class="kpi-k">' + esc(k) + (sub ? ' <span>' + esc(sub) + '</span>' : '') + '</div></div>'; }
+
   /* ---------------- Ansicht: Bohne bearbeiten ---------------- */
   function viewBeanForm(b) {
     var isNew = !b; b = b || { name: '', roaster: '', origin: '', process: '', roastLevel: null, composition: '', decaf: false, roasterNotes: '', notes: '', isDailyDriver: false, archived: false };
@@ -345,6 +451,7 @@
     h += '<div class="grid2">' + field('Röstgrad', '<select class="input" name="roastLevel">' + ROAST.map(function (r, i) { return opt(i || '', r || '–', b.roastLevel || ''); }).join('') + '</select>') +
       field('Zusammensetzung', '<input class="input" name="composition" value="' + esc(b.composition) + '" placeholder="100 % Arabica">') + '</div>';
     h += field('Geschmacksnotizen des Rösters', '<input class="input" name="roasterNotes" value="' + esc(b.roasterNotes) + '" placeholder="Schokolade, Haselnuss">');
+    h += field('Rezept-Empfehlung des Rösters', '<input class="input" name="roasterRecipe" value="' + esc(b.roasterRecipe) + '" placeholder="18 g → 36 g, 27 s">');
     h += field('Eigene Notizen', '<textarea class="input" name="notes" rows="2">' + esc(b.notes) + '</textarea>');
     if (isNew) h += '<div class="grid2">' + field('Röstdatum', '<input class="input" type="date" name="roastDate">') + field('Packung (g)', '<input class="input" type="number" inputmode="decimal" name="weightG" placeholder="1000">') + '</div>';
     h += '<div class="field stack">' +
@@ -643,7 +750,7 @@
     var row = {
       id: id || uid('bean'), name: f.name.value.trim(), roaster: f.roaster.value.trim(), origin: f.origin.value.trim(),
       process: f.process.value, roastLevel: parseNum(f.roastLevel.value), composition: f.composition.value.trim(),
-      roasterNotes: f.roasterNotes.value.trim(), notes: f.notes.value.trim(), isDailyDriver: f.isDailyDriver.checked,
+      roasterNotes: f.roasterNotes.value.trim(), roasterRecipe: f.roasterRecipe.value.trim(), notes: f.notes.value.trim(), isDailyDriver: f.isDailyDriver.checked,
       decaf: f.decaf.checked, archived: f.archived ? f.archived.checked : false
     };
     if (!row.name) return toast('Name fehlt', true);

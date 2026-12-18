@@ -109,7 +109,7 @@ input[type=range] { width: 100%; accent-color: var(--green); }
 #toast.err { background: var(--rose6); }
 nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: rgba(11,25,34,.97); backdrop-filter: blur(10px);
   border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-nav.tabs > div { max-width: 30rem; margin: 0 auto; display: grid; grid-template-columns: repeat(3, 1fr); height: 4rem; }
+nav.tabs > div { max-width: 30rem; margin: 0 auto; display: grid; grid-template-columns: repeat(4, 1fr); height: 4rem; }
 nav.tabs button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .2rem; color: var(--muted); font-size: 11px; font-weight: 600; }
 nav.tabs button.on { color: var(--p400); }
 nav.tabs svg { width: 1.3rem; height: 1.3rem; }
@@ -118,3 +118,20 @@ nav.tabs .plus { width: 2.6rem; height: 2.6rem; border-radius: 999px; background
 
 .field, .card, .shot { min-width: 0; }
 input[type=date].input { -webkit-appearance: none; appearance: none; min-height: 2.6rem; }
+
+/* Report */
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: .4rem; }
+.kpi { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: .6rem .5rem; min-width: 0; }
+.kpi-v { font-size: 1.15rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpi-k { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-top: .15rem; }
+.kpi-k span { text-transform: none; letter-spacing: 0; display: block; }
+.hbars { display: grid; gap: .45rem; }
+.hb { display: grid; grid-template-columns: minmax(0, 42%) minmax(0, 1fr) 2.4rem; align-items: center; gap: .5rem; font-size: 13px; }
+.hb-l { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hb-l a { color: var(--text); text-decoration: none; }
+.hb-t { height: 10px; background: rgba(92,160,196,.12); border-radius: 4px; overflow: hidden; }
+.hb-f { height: 100%; background: var(--p400); border-radius: 0 4px 4px 0; }
+.hb-v { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.prof { margin: 0 0 .5rem; padding-left: 1.1rem; display: grid; gap: .35rem; font-size: 14px; }
+.grid2r { display: grid; grid-template-columns: 1fr; gap: 0; }
+@media (min-width: 40rem) { .grid2r { grid-template-columns: 1fr 1fr; gap: .6rem; } }
