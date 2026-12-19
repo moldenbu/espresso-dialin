@@ -24,6 +24,7 @@
   function ageText(days) { if (days === null) return ''; if (days < 14) return days + ' Tage'; return num(days / 7, 1) + ' Wo.'; }
   function dateText(iso) { if (!iso) return ''; var d = new Date(iso); return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' }) + ' ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }); }
   function ratingCls(r) { if (!isNum(r) || r <= 0) return ''; return r >= 8.5 ? 'good' : r >= 7 ? 'mid' : 'bad'; }
+  function localDT(iso) { var d = new Date(iso); if (isNaN(d)) return ''; return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
   function parseNum(v) { if (v === '' || v == null) return null; var n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : null; }
 
   function toast(msg, err) {
@@ -167,7 +168,7 @@
     else if (r.name === 'bean') { var b = get('Beans', r.id); if (!b) return go('#/'); html = viewBean(b); title = b.name; back = st.fromList ? '#/beans' : '#/'; }
     else if (r.name === 'beanEdit') { var be = get('Beans', r.id); if (!be) return go('#/'); html = viewBeanForm(be); title = 'Bohne bearbeiten'; back = '#/bean/' + be.id; }
     else if (r.name === 'beanNew') { html = viewBeanForm(null); title = 'Neue Bohne'; back = '#/'; }
-    else if (r.name === 'shot') { html = viewShot(r.q); title = 'Shot erfassen'; back = r.q.session ? '#/session/' + r.q.session : (r.q.bean ? '#/bean/' + r.q.bean : '#/'); }
+    else if (r.name === 'shot') { html = viewShot(r.q); title = r.q.edit ? 'Shot bearbeiten' : 'Shot erfassen'; var es = r.q.edit && get('Shots', r.q.edit); back = es ? (es.sessionId && get('Sessions', es.sessionId) ? '#/session/' + es.sessionId : '#/bean/' + es.beanId) : r.q.session ? '#/session/' + r.q.session : (r.q.bean ? '#/bean/' + r.q.bean : '#/'); }
     else if (r.name === 'session') { var s = get('Sessions', r.id); if (!s) return go('#/'); html = viewSession(s); title = 'Dial-In'; back = '#/bean/' + s.beanId; }
     else if (r.name === 'settings') { html = viewSettings(); title = 'Einstellungen'; }
     else if (r.name === 'brew') { html = viewBrew(r.q); var bb = get('Beans', r.q.bean); title = bb ? bb.name : 'Bezug'; back = '#/'; }
@@ -353,6 +354,7 @@
       (taste ? '<div class="meta" style="margin-top:.2rem">' + esc(taste) + '</div>' : '') +
       (s.notes ? '<div class="meta" style="margin-top:.2rem;font-style:italic">' + esc(s.notes) + '</div>' : '') +
       '<div class="row" style="margin-top:.45rem;gap:.35rem">' +
+      '<button class="btn sm" data-action="nav" data-to="#/shot?edit=' + esc(s.id) + '">✏️ Bearbeiten</button>' +
       '<button class="btn sm" data-action="nav" data-to="#/shot?bean=' + esc(b.id) + '&from=' + esc(s.id) + '">Wiederholen</button>' +
       (!isRef ? '<button class="btn sm" data-action="setRef" data-id="' + esc(s.id) + '">Als Referenz</button>' : '') +
       '<button class="btn sm ghost" data-action="delShot" data-id="' + esc(s.id) + '" style="margin-left:auto;color:var(--rose)">Löschen</button></div></div>';
@@ -511,13 +513,14 @@
   /* ---------------- Ansicht: Schnell-Bezug ---------------- */
   var FACES = [[4, '😖'], [6, '😕'], [7.5, '🙂'], [8.5, '😋'], [9.5, '🤩']];
   function balanceText(v) { return v === null || v === undefined ? 'nicht angegeben' : BALANCE.filter(function (x) { return x[0] === v; })[0][1]; }
-  function balanceSlider() {
-    return '<div class="field"><div class="row between"><label style="margin:0">Geschmack</label><span id="bal-out" class="small muted">nicht angegeben</span></div>' +
-      '<input type="range" min="-2" max="2" step="1" value="0" data-input="balance" class="bal">' +
+  function balanceSlider(val) {
+    var has = isNum(val);
+    return '<div class="field"><div class="row between"><label style="margin:0">Geschmack</label><span id="bal-out" class="small muted">' + balanceText(has ? val : null) + '</span></div>' +
+      '<input type="range" min="-2" max="2" step="1" value="' + (has ? val : 0) + '" data-input="balance" class="bal' + (has ? ' set' : '') + '">' +
       '<div class="row between tiny muted"><span>sauer</span><span>ausgewogen</span><span>bitter</span></div></div>';
   }
-  function faceRow(submit) {
-    return '<div class="faces">' + FACES.map(function (f) { return '<button type="button" data-action="face" data-v="' + f[0] + '"' + (submit ? ' data-save="1"' : '') + '><span>' + f[1] + '</span><small>' + num(f[0], 1) + '</small></button>'; }).join('') + '</div>';
+  function faceRow(submit, cur) {
+    return '<div class="faces">' + FACES.map(function (f) { return '<button type="button" data-action="face" data-v="' + f[0] + '"' + (submit ? ' data-save="1"' : '') + (cur === f[0] ? ' class="on"' : '') + '><span>' + f[1] + '</span><small>' + num(f[0], 1) + '</small></button>'; }).join('') + '</div>';
   }
   function viewBrew(q) {
     var bean = get('Beans', q.bean) || rotation().dd;
@@ -548,13 +551,15 @@
   /* ---------------- Ansicht: Shot erfassen ---------------- */
   function viewShot(q) {
     var beans = all('Beans').filter(function (b) { return !b.archived; }).sort(function (a, b) { return (b.isDailyDriver - a.isDailyDriver) || a.name.localeCompare(b.name, 'de'); });
-    var bean = get('Beans', q.bean) || beans.find(function (b) { return b.isDailyDriver; }) || beans[0];
+    var ed = q.edit ? get('Shots', q.edit) : null;
+    var bean = (ed && get('Beans', ed.beanId)) || get('Beans', q.bean) || beans.find(function (b) { return b.isDailyDriver; }) || beans[0];
+    if (ed && bean && bean.archived) beans.push(bean);
     if (!bean) return '<div class="empty">Lege zuerst eine Bohne an.<br><br><button class="btn" data-action="nav" data-to="#/new-bean">＋ Bohne</button></div>';
-    var sess = q.session ? get('Sessions', q.session) : null;
-    var from = get('Shots', q.from);
+    var sess = ed ? get('Sessions', ed.sessionId) : (q.session ? get('Sessions', q.session) : null);
+    var from = ed || get('Shots', q.from);
     var base = from || refShot(bean);
     var sugg = null, start = null;
-    if (q.suggest && base) { sugg = L.suggestNext(base, { step: grindStep(), smallerIsFiner: settings.smallerIsFiner, secPerStep: sps(), useTemp: settings.showTemp }); }
+    if (q.suggest && base && !ed) { sugg = L.suggestNext(base, { step: grindStep(), smallerIsFiner: settings.smallerIsFiner, secPerStep: sps(), useTemp: settings.showTemp }); }
     if (!base) start = L.startRecipe(bean, all('Beans'), shotsById(), settings.grinderId);
     var v = {
       doseIn: base ? base.doseIn : (start ? start.doseIn : 18),
@@ -565,12 +570,17 @@
       drink: sess && sess.goal === 'espresso' ? 'espresso' : 'milk',
       milkMl: base && base.milkMl ? base.milkMl : 150
     };
+    if (ed) Object.assign(v, { grind: ed.grind, timeS: ed.timeS, tempC: ed.tempC, drink: ed.drink || '', milkMl: ed.milkMl });
     if (sugg) Object.assign(v, { doseIn: sugg.next.doseIn, grind: sugg.next.grind, yieldOut: sugg.next.yieldOut, tempC: isNum(sugg.next.tempC) ? sugg.next.tempC : v.tempC });
     st.form = { beanId: bean.id, sessionId: sess ? sess.id : '', balance: null, body: null, sweetness: null, flavors: [], drink: v.drink };
-    var bag = currentBag(bean.id);
+    if (ed) Object.assign(st.form, { editId: ed.id, balance: isNum(ed.balance) ? ed.balance : null, body: isNum(ed.body) ? ed.body : null, sweetness: isNum(ed.sweetness) ? ed.sweetness : null,
+      flavors: String(ed.flavors || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean) });
+    var bag = (ed && get('Bags', ed.bagId)) || currentBag(bean.id);
     var bags = bagsOf(bean.id);
 
     var h = '<form class="stack" data-submit="saveShot">';
+    if (ed) h += '<div class="card small muted">✏️ Du bearbeitest den Shot vom ' + esc(dateText(ed.createdAt)) + '.</div>' +
+      field('Datum und Uhrzeit', '<input class="input" type="datetime-local" name="createdAt" value="' + esc(localDT(ed.createdAt)) + '">');
     if (sugg) h += '<div class="card suggest"><b>🎯 Vorschlag für diesen Shot</b><ul>' + sugg.reasons.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') + '</ul></div>';
     if (start) h += '<div class="card suggest"><b>🎯 Startrezept</b><div class="small" style="margin-top:.3rem">' + num(start.doseIn, 1) + ' g → ' + num(start.yieldOut, 1) + ' g, Mahlgrad ' + fixed(start.grind, 2) + ', Ziel ca. ' + start.timeS + ' s.</div>' +
       '<div class="tiny muted" style="margin-top:.3rem">' + (start.similar ? 'Aus ähnlichen Bohnen: ' : 'Median deiner gut bewerteten Bohnen (für bessere Vorschläge Röstgrad und Röster pflegen): ') + esc(start.basedOn.slice(0, 4).join(', ')) + (start.basedOn.length > 4 ? ' …' : '') + '</div></div>';
@@ -580,7 +590,7 @@
     h += '<div class="grid2">' + stepper('Bohnen In (g)', 'doseIn', v.doseIn, 0.1, 1) + stepper('Mahlgrad', 'grind', v.grind, grindStep(), 2, 'amber') + '</div>';
     h += '<div class="field"><div class="row between"><label style="margin:0">Bezugszeit (s)</label><span id="sw-live" class="mono amber small hidden">0,0 s</span></div>' +
       '<div class="row" style="margin-top:.35rem"><div class="stepper" style="flex:1"><button type="button" data-action="step" data-f="timeS" data-d="-1" data-p="1">−</button>' +
-      '<input name="timeS" type="number" inputmode="decimal" step="0.1" value="" placeholder="—"><button type="button" data-action="step" data-f="timeS" data-d="1" data-p="1">+</button></div>' +
+      '<input name="timeS" type="number" inputmode="decimal" step="0.1" value="' + (isNum(v.timeS) ? v.timeS.toFixed(1) : '') + '" placeholder="—"><button type="button" data-action="step" data-f="timeS" data-d="1" data-p="1">+</button></div>' +
       '<button type="button" id="sw-btn" class="btn amber" data-action="stopwatch" style="min-width:6rem">▶ Start</button></div>' +
       (firstDrop() ? '<div class="tiny muted" style="margin-top:.3rem">Gesamtzeit ab Bezugsstart. ' + esc(machine().name) + ': erster Tropfen nach ' + num(firstDrop(), 1) + ' s.</div>' : '') + '</div>';
     h += '<div class="grid2">' + stepper('Out (g)', 'yieldOut', v.yieldOut, 0.5, 1, '', '<span id="ratio" class="tiny mono muted"></span>') +
@@ -591,17 +601,19 @@
       '<button type="button" data-action="seg" data-g="drink" data-v="espresso"' + (v.drink === 'espresso' ? ' class="on"' : '') + '>Pur</button>' +
       '<button type="button" data-action="seg" data-g="drink" data-v="milk"' + (v.drink === 'milk' ? ' class="on"' : '') + '>Milch</button></div></div>';
     h += '<div class="field" id="milk-field"' + (v.drink === 'milk' ? '' : ' style="display:none"') + '><label>Milch (ml)</label><input class="input" name="milkMl" type="number" inputmode="numeric" value="' + esc(v.milkMl || '') + '"></div>';
-    h += balanceSlider();
-    h += '<details class="more"><summary>Mehr Details (Körper, Süße, Aromen)</summary>';
-    h += '<div class="grid2"><div class="field"><label>Körper</label><div class="seg">' + [1, 2, 3, 4, 5].map(function (i) { return '<button type="button" data-action="seg" data-g="body" data-v="' + i + '">' + i + '</button>'; }).join('') + '</div><div class="tiny muted" style="margin-top:.2rem">dünn → sirupig</div></div>' +
-      '<div class="field"><label>Süße</label><div class="seg">' + [1, 2, 3, 4, 5].map(function (i) { return '<button type="button" data-action="seg" data-g="sweetness" data-v="' + i + '">' + i + '</button>'; }).join('') + '</div><div class="tiny muted" style="margin-top:.2rem">wenig → viel</div></div></div>';
-    h += '<div class="field"><label>Aromen</label><div class="chips">' + FLAVORS.map(function (f) { return '<button type="button" data-action="flavor" data-v="' + esc(f) + '">' + esc(f) + '</button>'; }).join('') + '</div></div>';
+    h += balanceSlider(st.form.balance);
+    h += '<details class="more"' + (ed && (st.form.body || st.form.sweetness || st.form.flavors.length) ? ' open' : '') + '><summary>Mehr Details (Körper, Süße, Aromen)</summary>';
+    h += '<div class="grid2"><div class="field"><label>Körper</label><div class="seg">' + [1, 2, 3, 4, 5].map(function (i) { return '<button type="button" data-action="seg" data-g="body" data-v="' + i + '"' + (st.form.body === i ? ' class="on"' : '') + '>' + i + '</button>'; }).join('') + '</div><div class="tiny muted" style="margin-top:.2rem">dünn → sirupig</div></div>' +
+      '<div class="field"><label>Süße</label><div class="seg">' + [1, 2, 3, 4, 5].map(function (i) { return '<button type="button" data-action="seg" data-g="sweetness" data-v="' + i + '"' + (st.form.sweetness === i ? ' class="on"' : '') + '>' + i + '</button>'; }).join('') + '</div><div class="tiny muted" style="margin-top:.2rem">wenig → viel</div></div></div>';
+    h += '<div class="field"><label>Aromen</label><div class="chips">' + FLAVORS.map(function (f) { return '<button type="button" data-action="flavor" data-v="' + esc(f) + '"' + (st.form.flavors.indexOf(f) !== -1 ? ' class="on"' : '') + '>' + esc(f) + '</button>'; }).join('') + '</div></div>';
     h += '</details>';
-    h += '<div class="field"><div class="row between"><label style="margin:0">Bewertung</label><span id="rating-out" class="green" style="font-weight:700">— / 10</span></div>' +
-      faceRow(false) + '<input type="range" name="rating" min="0" max="10" step="0.5" value="0" data-input="rating" style="margin-top:.5rem"><div class="tiny muted">0 = noch nicht bewertet</div></div>';
-    h += field('Notiz', '<textarea class="input" name="notes" rows="2" placeholder="z. B. Kanalbildung, Puck nass …"></textarea>');
-    h += '<label class="check field"><input type="checkbox" name="makeRef"> Als Referenzrezept für diese Bohne setzen</label>';
-    h += '<button class="btn primary block" type="submit">Shot speichern</button></form>';
+    h += '<div class="field"><div class="row between"><label style="margin:0">Bewertung</label><span id="rating-out" class="green" style="font-weight:700">' + (ed && ed.rating ? num(ed.rating, 1) : '—') + ' / 10</span></div>' +
+      faceRow(false, ed ? ed.rating : null) + '<input type="range" name="rating" min="0" max="10" step="0.5" value="' + (ed && ed.rating ? ed.rating : 0) + '" data-input="rating" style="margin-top:.5rem"><div class="tiny muted">0 = noch nicht bewertet</div></div>';
+    h += field('Notiz', '<textarea class="input" name="notes" rows="2" placeholder="z. B. Kanalbildung, Puck nass …">' + esc(ed ? ed.notes : '') + '</textarea>');
+    h += '<label class="check field"><input type="checkbox" name="makeRef"' + (ed && bean.referenceShotId === ed.id ? ' checked' : '') + '> Als Referenzrezept für diese Bohne setzen</label>';
+    h += '<button class="btn primary block" type="submit">' + (ed ? 'Änderungen speichern' : 'Shot speichern') + '</button>';
+    if (ed) h += '<button class="btn danger block" type="button" data-action="delShot" data-id="' + esc(ed.id) + '">Shot löschen</button>';
+    h += '</form>';
     return h;
   }
   function stepper(label, name, val, step, dec, cls, extra) {
@@ -758,6 +770,7 @@
       if (!confirm('Diesen Shot löschen?')) return;
       var s = get('Shots', d.id); remove('Shots', d.id);
       var b = get('Beans', s.beanId); if (b && b.referenceShotId === s.id) put('Beans', { id: b.id, referenceShotId: '' });
+      if (st.route && st.route.name === 'shot') { toast('Shot gelöscht'); return go('#/bean/' + s.beanId); }
       st.scrollTop = false; render();
     },
     delBean: function (d) { if (!confirm('Bohne mit allen Shots löschen?')) return; remove('Beans', d.id); go('#/'); toast('Bohne gelöscht'); },
@@ -870,6 +883,20 @@
       flavors: st.form.flavors.join(', '), notes: f.notes.value.trim(),
       roastAgeDays: bag ? daysSince(bag.roastDate) : null, source: 'app'
     };
+    if (st.form.editId) {
+      var old = get('Shots', st.form.editId);
+      var dt = f.createdAt && f.createdAt.value ? new Date(f.createdAt.value) : null;
+      Object.assign(shot, { id: old.id, createdAt: dt && !isNaN(dt) ? dt.toISOString() : old.createdAt, grinderId: old.grinderId, machineId: old.machineId, firstDropS: old.firstDropS,
+        source: old.source, roastAgeDays: bag ? daysSince(bag.roastDate) : old.roastAgeDays, sessionId: old.sessionId });
+      if (!settings.showTemp) shot.tempC = old.tempC;
+      put('Shots', shot);
+      if (old.beanId !== beanId) { var ob = get('Beans', old.beanId); if (ob && ob.referenceShotId === old.id) put('Beans', { id: ob.id, referenceShotId: '' }); }
+      var eb = get('Beans', beanId);
+      if (f.makeRef.checked && eb.referenceShotId !== shot.id) put('Beans', { id: beanId, referenceShotId: shot.id });
+      else if (!f.makeRef.checked && eb.referenceShotId === shot.id) put('Beans', { id: beanId, referenceShotId: '' });
+      toast('Shot aktualisiert');
+      return go(shot.sessionId && get('Sessions', shot.sessionId) ? '#/session/' + shot.sessionId : '#/bean/' + beanId);
+    }
     put('Shots', shot);
     var b = get('Beans', beanId);
     var upd = { id: beanId, nextGrind: null };
