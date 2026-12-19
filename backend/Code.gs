@@ -37,7 +37,7 @@ var TEXT_COLUMNS = ['id', 'beanId', 'bagId', 'sessionId', 'grinderId', 'machineI
                     'bestShotId', 'roastDate', 'openedDate', 'createdAt', 'startedAt',
                     'endedAt', 'flavors', 'name', 'roaster', 'notes'];
 
-var BOOL_COLUMNS = ['active', 'decaf', 'isDailyDriver', 'archived', 'deleted'];
+var BOOL_COLUMNS = ['active', 'decaf', 'isDailyDriver', 'archived', 'inUse', 'deleted'];
 
 /* ------------------------------------------------------------------ */
 /* Einrichtung                                                          */

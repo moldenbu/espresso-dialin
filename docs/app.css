@@ -135,3 +135,8 @@ input[type=date].input { -webkit-appearance: none; appearance: none; min-height:
 .prof { margin: 0 0 .5rem; padding-left: 1.1rem; display: grid; gap: .35rem; font-size: 14px; }
 .grid2r { display: grid; grid-template-columns: 1fr; gap: 0; }
 @media (min-width: 40rem) { .grid2r { grid-template-columns: 1fr 1fr; gap: .6rem; } }
+
+/* Start */
+.banner { display: flex; width: 100%; align-items: center; gap: .3rem; text-align: left; background: rgba(217,119,6,.15); border: 1px solid var(--amber6); color: var(--text); border-radius: 12px; padding: .7rem .9rem; font-size: 14px; }
+.banner span { margin-left: auto; color: var(--amber); font-size: 1.2rem; }
+.card.compact { padding: .75rem .9rem; }

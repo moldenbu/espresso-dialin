@@ -150,8 +150,9 @@
     if (path[0] === 'shot') return { name: 'shot', q: q };
     if (path[0] === 'session' && path[1]) return { name: 'session', id: path[1], q: q };
     if (path[0] === 'settings') return { name: 'settings', q: q };
+    if (path[0] === 'beans') return { name: 'list', q: q };
     if (path[0] === 'report') return { name: 'report', q: q };
-    return { name: 'list', q: q };
+    return { name: 'home', q: q };
   }
   function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
 
@@ -159,8 +160,10 @@
     stopStopwatch();
     st.route = parseRoute();
     var r = st.route, html = '', title = 'Espresso Dial-In', back = '';
-    if (r.name === 'list') html = viewList();
-    else if (r.name === 'bean') { var b = get('Beans', r.id); if (!b) return go('#/'); html = viewBean(b); title = b.name; back = '#/'; }
+    if (r.name === 'home' || r.name === 'list') st.fromList = r.name === 'list';
+    if (r.name === 'home') html = viewHome();
+    else if (r.name === 'list') { html = viewList(); title = 'Alle Bohnen'; back = '#/'; }
+    else if (r.name === 'bean') { var b = get('Beans', r.id); if (!b) return go('#/'); html = viewBean(b); title = b.name; back = st.fromList ? '#/beans' : '#/'; }
     else if (r.name === 'beanEdit') { var be = get('Beans', r.id); if (!be) return go('#/'); html = viewBeanForm(be); title = 'Bohne bearbeiten'; back = '#/bean/' + be.id; }
     else if (r.name === 'beanNew') { html = viewBeanForm(null); title = 'Neue Bohne'; back = '#/'; }
     else if (r.name === 'shot') { html = viewShot(r.q); title = 'Shot erfassen'; back = r.q.session ? '#/session/' + r.q.session : (r.q.bean ? '#/bean/' + r.q.bean : '#/'); }
@@ -169,12 +172,48 @@
     else if (r.name === 'report') { html = viewReport(); title = 'Report'; }
     $('#title').innerHTML = (back ? '<button class="back" data-action="nav" data-to="' + back + '">‹</button>' : '<span>☕</span>') + '<span>' + esc(title.length > 26 ? title.slice(0, 25) + '…' : title) + '</span>';
     $('#view').innerHTML = html;
-    $('#nav-list').classList.toggle('on', r.name === 'list' || r.name === 'bean');
+    $('#nav-list').classList.toggle('on', r.name === 'home' || r.name === 'list' || r.name === 'bean');
     $('#nav-settings').classList.toggle('on', r.name === 'settings');
     $('#nav-report').classList.toggle('on', r.name === 'report');
     if (r.name === 'shot') afterShotRender();
     if (st.scrollTop !== false) window.scrollTo(0, 0);
     st.scrollTop = true;
+  }
+
+  /* ---------------- Ansicht: Start ---------------- */
+  function rotation() {
+    var beans = all('Beans').filter(function (b) { return !b.archived; });
+    var dd = beans.find(function (b) { return b.isDailyDriver; }) || null;
+    var others = beans.filter(function (b) { return b !== dd && b.inUse; });
+    others.sort(function (a, b) { return lastActivity(b) - lastActivity(a); });
+    return { dd: dd, others: others };
+  }
+  function viewHome() {
+    var all0 = all('Beans');
+    if (!all0.length) return '<div class="empty">Noch keine Bohnen.<br><br><button class="btn" data-action="nav" data-to="#/new-bean">＋ Bohne anlegen</button> <button class="btn ghost" data-action="nav" data-to="#/settings">Alte Daten importieren</button></div>';
+    var r = rotation(), h = '<div class="stack">';
+    var running = all('Sessions').filter(function (s) { return s.status === 'offen'; });
+    running.forEach(function (s) { var b = get('Beans', s.beanId); if (b) h += '<button class="banner" data-action="nav" data-to="#/session/' + esc(s.id) + '">🎯 Dial-In läuft: <b>' + esc(b.name) + '</b> · ' + all('Shots').filter(function (x) { return x.sessionId === s.id; }).length + ' Shots <span>›</span></button>'; });
+    if (r.dd) h += beanCard(r.dd, refShot(r.dd));
+    else h += '<div class="card small muted">Noch kein Daily Driver. Öffne <a href="#/beans" style="color:var(--p300)">Alle Bohnen</a> und tippe bei deiner Hauptbohne auf 📌.</div>';
+    if (r.others.length) {
+      h += '<h3>Außerdem im Einsatz</h3>';
+      h += r.others.map(function (b) { return compactCard(b, refShot(b)); }).join('');
+    }
+    var rest = all0.filter(function (b) { return !b.archived; }).length;
+    h += '<div class="grid2" style="margin-top:.4rem"><button class="btn" data-action="nav" data-to="#/beans">Alle Bohnen (' + rest + ')</button>' +
+      '<button class="btn ghost" data-action="nav" data-to="#/new-bean">＋ Neue Bohne</button></div>';
+    if (!r.others.length) h += '<div class="tiny muted" style="text-align:center">Tipp: Eine zweite Sorte holst du mit 🔁 in „Alle Bohnen“ auf diese Seite.</div>';
+    return h + '</div>';
+  }
+  function compactCard(b, s) {
+    var grindShown = isNum(b.nextGrind) ? b.nextGrind : (s ? s.grind : null);
+    var line = s ? [num(s.doseIn, 1) + ' → ' + num(s.yieldOut, 1) + ' g', isNum(s.timeS) ? num(s.timeS, 1) + ' s' : ''].filter(Boolean).join(' · ') : 'noch kein Shot';
+    return '<div class="card compact" data-action="nav" data-to="#/bean/' + esc(b.id) + '"><div class="row between" style="gap:.6rem">' +
+      '<div style="min-width:0"><p class="bean-title" style="font-size:1rem">' + esc(b.name) + '</p><div class="tiny muted">' + esc(line) + '</div></div>' +
+      '<div class="row" data-stop="1"><span class="mono amber" style="font-weight:700">' + fixed(grindShown, 2) + '</span>' +
+      '<span class="badge ' + ratingCls(s && s.rating) + '">' + (s && s.rating ? num(s.rating, 1) : '—') + '</span>' +
+      '<button class="btn sm amber" data-action="nav" data-to="#/shot?bean=' + esc(b.id) + '">☕</button></div></div></div>';
   }
 
   /* ---------------- Ansicht: Liste ---------------- */
@@ -226,7 +265,7 @@
       '<p class="bean-title">' + esc(b.name) + '</p>' +
       (sub ? '<div class="tiny muted" style="margin-top:.15rem">' + esc(sub) + '</div>' : '') +
       (sess ? '<div class="tiny amber" style="margin-top:.15rem">● Dial-In läuft</div>' : '') +
-      '</div><div class="row"><button class="iconbtn" data-action="pin" data-id="' + esc(b.id) + '" style="' + (b.isDailyDriver ? 'color:var(--amber)' : 'opacity:.6') + '">📌</button>' +
+      '</div><div class="row">' + (!b.isDailyDriver ? '<button class="iconbtn" data-action="inUse" data-id="' + esc(b.id) + '" title="Im Einsatz" style="' + (b.inUse ? 'color:var(--p300);background:var(--p600)' : 'opacity:.6') + '">🔁</button>' : '') + '<button class="iconbtn" data-action="pin" data-id="' + esc(b.id) + '" style="' + (b.isDailyDriver ? 'color:var(--amber)' : 'opacity:.6') + '">📌</button>' +
       '<span class="badge ' + ratingCls(s && s.rating) + '">' + (s && s.rating ? num(s.rating, 1) : '—') + '/10</span></div></div>' +
       '<div class="grid4 stats">' +
       stat('In', s ? num(s.doseIn, 1) + 'g' : '—') + stat('Zeit', s && isNum(s.timeS) ? num(s.timeS, 1) + 's' : '—') +
@@ -456,6 +495,7 @@
     if (isNew) h += '<div class="grid2">' + field('Röstdatum', '<input class="input" type="date" name="roastDate">') + field('Packung (g)', '<input class="input" type="number" inputmode="decimal" name="weightG" placeholder="1000">') + '</div>';
     h += '<div class="field stack">' +
       '<label class="check"><input type="checkbox" name="isDailyDriver"' + (b.isDailyDriver ? ' checked' : '') + '> 📌 Daily Driver</label>' +
+      '<label class="check"><input type="checkbox" name="inUse"' + (b.inUse ? ' checked' : '') + '> 🔁 Im Einsatz (auf der Startseite zeigen)</label>' +
       '<label class="check"><input type="checkbox" name="decaf"' + (b.decaf ? ' checked' : '') + '> Entkoffeiniert</label>' +
       (!isNew ? '<label class="check"><input type="checkbox" name="archived"' + (b.archived ? ' checked' : '') + '> Archiviert (nicht mehr im Haus)</label>' : '') + '</div>';
     h += '<button class="btn primary block" type="submit">Speichern</button>';
@@ -629,11 +669,12 @@
     nav: function (d) { go(d.to); },
     syncNow: function () { syncNow(true); },
     quickShot: function () { var r = st.route; go('#/shot' + (r && r.name === 'bean' ? '?bean=' + r.id : '')); },
+    inUse: function (d) { var b = get('Beans', d.id); var on = !b.inUse; put('Beans', { id: b.id, inUse: on }); st.scrollTop = false; render(); toast(on ? 'Auf der Startseite' : 'Von der Startseite entfernt'); },
     toggleArchived: function () { st.showArchived = !st.showArchived; render(); },
     pin: function (d) {
       all('Beans').forEach(function (b) {
         if (b.id === d.id) put('Beans', { id: b.id, isDailyDriver: !b.isDailyDriver });
-        else if (b.isDailyDriver) put('Beans', { id: b.id, isDailyDriver: false });
+        else if (b.isDailyDriver) put('Beans', { id: b.id, isDailyDriver: false, inUse: true });
       });
       st.scrollTop = false; render();
     },
@@ -750,7 +791,7 @@
     var row = {
       id: id || uid('bean'), name: f.name.value.trim(), roaster: f.roaster.value.trim(), origin: f.origin.value.trim(),
       process: f.process.value, roastLevel: parseNum(f.roastLevel.value), composition: f.composition.value.trim(),
-      roasterNotes: f.roasterNotes.value.trim(), roasterRecipe: f.roasterRecipe.value.trim(), notes: f.notes.value.trim(), isDailyDriver: f.isDailyDriver.checked,
+      roasterNotes: f.roasterNotes.value.trim(), roasterRecipe: f.roasterRecipe.value.trim(), notes: f.notes.value.trim(), isDailyDriver: f.isDailyDriver.checked, inUse: f.inUse.checked,
       decaf: f.decaf.checked, archived: f.archived ? f.archived.checked : false
     };
     if (!row.name) return toast('Name fehlt', true);
@@ -812,7 +853,7 @@
         var dd = all('Beans').filter(function (b) { return b.isDailyDriver; });
         dd.slice(1).forEach(function (b) { b.isDailyDriver = false; b.updatedAt = Date.now(); enqueue('Beans', b); });
         saveDb(); scheduleSync();
-        toast(n + ' Einträge importiert'); go('#/');
+        toast(n + ' Einträge importiert'); go('#/beans');
       } catch (e) { toast('Import fehlgeschlagen: ' + e.message, true); }
     };
     reader.readAsText(file);

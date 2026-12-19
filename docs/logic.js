@@ -7,7 +7,7 @@
   var NUMERIC = ['grindStep', 'roastLevel', 'weightG', 'priceEur', 'doseIn', 'grind', 'timeS',
     'yieldOut', 'tempC', 'milkMl', 'rating', 'balance', 'body', 'sweetness', 'roastAgeDays',
     'updatedAt', 'nextGrind', 'firstDropS'];
-  var BOOL = ['active', 'decaf', 'isDailyDriver', 'archived', 'deleted'];
+  var BOOL = ['active', 'decaf', 'isDailyDriver', 'archived', 'inUse', 'deleted'];
 
   // Zielkorridor für die Bezugszeit
   var TARGET = { tMin: 25, tMax: 32, tMid: 28.5 };
