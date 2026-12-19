@@ -137,7 +137,7 @@
         if (manual === true) toast('Sync fehlgeschlagen: ' + e.message, true);
       });
   }
-  function isFormRoute() { return st.route && /^(shot|beanEdit|beanNew)$/.test(st.route.name); }
+  function isFormRoute() { return st.route && /^(shot|brew|beanEdit|beanNew)$/.test(st.route.name); }
 
   /* ---------------- Routing ---------------- */
   function parseRoute() {
@@ -150,6 +150,7 @@
     if (path[0] === 'shot') return { name: 'shot', q: q };
     if (path[0] === 'session' && path[1]) return { name: 'session', id: path[1], q: q };
     if (path[0] === 'settings') return { name: 'settings', q: q };
+    if (path[0] === 'brew') return { name: 'brew', q: q };
     if (path[0] === 'beans') return { name: 'list', q: q };
     if (path[0] === 'report') return { name: 'report', q: q };
     return { name: 'home', q: q };
@@ -169,13 +170,15 @@
     else if (r.name === 'shot') { html = viewShot(r.q); title = 'Shot erfassen'; back = r.q.session ? '#/session/' + r.q.session : (r.q.bean ? '#/bean/' + r.q.bean : '#/'); }
     else if (r.name === 'session') { var s = get('Sessions', r.id); if (!s) return go('#/'); html = viewSession(s); title = 'Dial-In'; back = '#/bean/' + s.beanId; }
     else if (r.name === 'settings') { html = viewSettings(); title = 'Einstellungen'; }
+    else if (r.name === 'brew') { html = viewBrew(r.q); var bb = get('Beans', r.q.bean); title = bb ? bb.name : 'Bezug'; back = '#/'; }
     else if (r.name === 'report') { html = viewReport(); title = 'Report'; }
     $('#title').innerHTML = (back ? '<button class="back" data-action="nav" data-to="' + back + '">‹</button>' : '<span>☕</span>') + '<span>' + esc(title.length > 26 ? title.slice(0, 25) + '…' : title) + '</span>';
     $('#view').innerHTML = html;
     $('#nav-list').classList.toggle('on', r.name === 'home' || r.name === 'list' || r.name === 'bean');
     $('#nav-settings').classList.toggle('on', r.name === 'settings');
     $('#nav-report').classList.toggle('on', r.name === 'report');
-    if (r.name === 'shot') afterShotRender();
+    if (r.name === 'shot' || r.name === 'brew') afterShotRender();
+    if (r.name === 'brew' && r.q.go) { history.replaceState(null, '', location.hash.replace(/&?go=1/, '')); toggleStopwatch(); }
     if (st.scrollTop !== false) window.scrollTo(0, 0);
     st.scrollTop = true;
   }
@@ -213,7 +216,7 @@
       '<div style="min-width:0"><p class="bean-title" style="font-size:1rem">' + esc(b.name) + '</p><div class="tiny muted">' + esc(line) + '</div></div>' +
       '<div class="row" data-stop="1"><span class="mono amber" style="font-weight:700">' + fixed(grindShown, 2) + '</span>' +
       '<span class="badge ' + ratingCls(s && s.rating) + '">' + (s && s.rating ? num(s.rating, 1) : '—') + '</span>' +
-      '<button class="btn sm amber" data-action="nav" data-to="#/shot?bean=' + esc(b.id) + '">☕</button></div></div></div>';
+      '<button class="btn sm amber" data-action="nav" data-to="#/brew?bean=' + esc(b.id) + '&go=1">▶</button></div></div></div>';
   }
 
   /* ---------------- Ansicht: Liste ---------------- */
@@ -276,7 +279,7 @@
       '<span class="mono amber" style="font-weight:700">' + fixed(grindShown, 2) + '</span></div>' +
       '<div class="row"><button class="btn sm" data-action="nudge" data-id="' + esc(b.id) + '" data-d="-1">−</button>' +
       '<button class="btn sm" data-action="nudge" data-id="' + esc(b.id) + '" data-d="1">＋</button>' +
-      '<button class="btn sm amber" data-action="nav" data-to="#/shot?bean=' + esc(b.id) + '">☕ Shot</button></div></div>' +
+      '<button class="btn sm amber" data-action="nav" data-to="#/brew?bean=' + esc(b.id) + '&go=1">▶ Bezug</button></div></div>' +
       (b.notes || (s && s.notes) ? '<div class="small muted" style="margin-top:.45rem;font-style:italic;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">💬 ' + esc(b.notes || s.notes) + '</div>' : '') +
       '</div>';
   }
@@ -505,6 +508,43 @@
   function field(label, inner) { return '<div class="field"><label>' + esc(label) + '</label>' + inner + '</div>'; }
   function unique(a) { var s = {}; return a.filter(function (x) { if (!x || s[x]) return false; s[x] = 1; return true; }).sort(); }
 
+  /* ---------------- Ansicht: Schnell-Bezug ---------------- */
+  var FACES = [[4, '😖'], [6, '😕'], [7.5, '🙂'], [8.5, '😋'], [9.5, '🤩']];
+  function balanceText(v) { return v === null || v === undefined ? 'nicht angegeben' : BALANCE.filter(function (x) { return x[0] === v; })[0][1]; }
+  function balanceSlider() {
+    return '<div class="field"><div class="row between"><label style="margin:0">Geschmack</label><span id="bal-out" class="small muted">nicht angegeben</span></div>' +
+      '<input type="range" min="-2" max="2" step="1" value="0" data-input="balance" class="bal">' +
+      '<div class="row between tiny muted"><span>sauer</span><span>ausgewogen</span><span>bitter</span></div></div>';
+  }
+  function faceRow(submit) {
+    return '<div class="faces">' + FACES.map(function (f) { return '<button type="button" data-action="face" data-v="' + f[0] + '"' + (submit ? ' data-save="1"' : '') + '><span>' + f[1] + '</span><small>' + num(f[0], 1) + '</small></button>'; }).join('') + '</div>';
+  }
+  function viewBrew(q) {
+    var bean = get('Beans', q.bean) || rotation().dd;
+    if (!bean) return '<div class="empty">Lege zuerst einen Daily Driver fest.</div>';
+    var sess = openSession(bean.id), base = refShot(bean), bag = currentBag(bean.id), m = machine();
+    var drink = sess && sess.goal === 'espresso' ? 'espresso' : 'milk';
+    var v = { doseIn: base ? base.doseIn : 18, grind: isNum(bean.nextGrind) ? bean.nextGrind : (base ? base.grind : 3.7), yieldOut: base ? base.yieldOut : 36, milkMl: base && base.milkMl ? base.milkMl : 150 };
+    st.form = { beanId: bean.id, sessionId: sess ? sess.id : '', balance: null, body: null, sweetness: null, flavors: [], drink: drink };
+    var h = '<form class="stack brew" data-submit="saveShot">' +
+      '<input type="hidden" name="beanId" value="' + esc(bean.id) + '"><input type="hidden" name="bagId" value="' + esc(bag ? bag.id : '') + '">' +
+      '<input type="hidden" name="rating" value="0"><input type="hidden" name="notes" value=""><input type="checkbox" name="makeRef" hidden>' +
+      (settings.showTemp ? '<input type="hidden" name="tempC" value="' + esc(base && isNum(base.tempC) ? base.tempC : '') + '">' : '');
+    if (sess) h += '<div class="tiny amber" style="text-align:center">● Shot zählt zum laufenden Dial-In</div>';
+    h += '<div class="brew-time"><span id="sw-live" class="mono">0,0 s</span><div id="sw-phase" class="small muted">Ziel ' + L.TARGET.tMin + '–' + L.TARGET.tMax + ' s' + (m && isNum(m.firstDropS) ? ' · 1. Tropfen nach ' + num(m.firstDropS, 1) + ' s' : '') + '</div></div>';
+    h += '<button type="button" id="sw-btn" class="btn amber brew-btn" data-action="stopwatch">▶ Start</button>';
+    h += '<input type="hidden" name="timeS" value="">';
+    h += '<div class="grid3">' + stepper('In (g)', 'doseIn', v.doseIn, 0.1, 1) + stepper('Mahlgrad', 'grind', v.grind, grindStep(), 2, 'amber') + stepper('Out (g)', 'yieldOut', v.yieldOut, 0.5, 1, '', '<span id="ratio" class="tiny mono muted"></span>') + '</div>';
+    h += '<div class="row between"><div class="seg" style="flex:1">' +
+      '<button type="button" data-action="seg" data-g="drink" data-v="milk"' + (drink === 'milk' ? ' class="on"' : '') + '>🥛 Milch</button>' +
+      '<button type="button" data-action="seg" data-g="drink" data-v="espresso"' + (drink === 'espresso' ? ' class="on"' : '') + '>Pur</button></div>' +
+      '<div id="milk-field"' + (drink === 'milk' ? '' : ' style="display:none"') + '><input class="input" name="milkMl" type="number" inputmode="numeric" value="' + esc(v.milkMl) + '" style="width:5.5rem;margin-left:.4rem" aria-label="Milch ml"></div></div>';
+    h += balanceSlider();
+    h += '<div class="field"><label>Wie war er? Tippen speichert.</label>' + faceRow(true) + '</div>';
+    h += '<button type="button" class="btn ghost block" data-action="nav" data-to="#/shot?bean=' + esc(bean.id) + (sess ? '&session=' + esc(sess.id) : '') + '">Ausführlich erfassen</button>';
+    return h + '</form>';
+  }
+
   /* ---------------- Ansicht: Shot erfassen ---------------- */
   function viewShot(q) {
     var beans = all('Beans').filter(function (b) { return !b.archived; }).sort(function (a, b) { return (b.isDailyDriver - a.isDailyDriver) || a.name.localeCompare(b.name, 'de'); });
@@ -522,7 +562,7 @@
       timeS: null,
       yieldOut: base ? base.yieldOut : (start ? start.yieldOut : 36),
       tempC: base && isNum(base.tempC) ? base.tempC : 93,
-      drink: base && base.drink && !sess ? base.drink : (sess && sess.goal === 'espresso' ? 'espresso' : (base && base.drink ? base.drink : 'milk')),
+      drink: sess && sess.goal === 'espresso' ? 'espresso' : 'milk',
       milkMl: base && base.milkMl ? base.milkMl : 150
     };
     if (sugg) Object.assign(v, { doseIn: sugg.next.doseIn, grind: sugg.next.grind, yieldOut: sugg.next.yieldOut, tempC: isNum(sugg.next.tempC) ? sugg.next.tempC : v.tempC });
@@ -551,12 +591,14 @@
       '<button type="button" data-action="seg" data-g="drink" data-v="espresso"' + (v.drink === 'espresso' ? ' class="on"' : '') + '>Pur</button>' +
       '<button type="button" data-action="seg" data-g="drink" data-v="milk"' + (v.drink === 'milk' ? ' class="on"' : '') + '>Milch</button></div></div>';
     h += '<div class="field" id="milk-field"' + (v.drink === 'milk' ? '' : ' style="display:none"') + '><label>Milch (ml)</label><input class="input" name="milkMl" type="number" inputmode="numeric" value="' + esc(v.milkMl || '') + '"></div>';
-    h += '<div class="field"><label>Balance</label><div class="seg">' + BALANCE.map(function (x) { return '<button type="button" data-action="seg" data-g="balance" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div></div>';
+    h += balanceSlider();
+    h += '<details class="more"><summary>Mehr Details (Körper, Süße, Aromen)</summary>';
     h += '<div class="grid2"><div class="field"><label>Körper</label><div class="seg">' + [1, 2, 3, 4, 5].map(function (i) { return '<button type="button" data-action="seg" data-g="body" data-v="' + i + '">' + i + '</button>'; }).join('') + '</div><div class="tiny muted" style="margin-top:.2rem">dünn → sirupig</div></div>' +
       '<div class="field"><label>Süße</label><div class="seg">' + [1, 2, 3, 4, 5].map(function (i) { return '<button type="button" data-action="seg" data-g="sweetness" data-v="' + i + '">' + i + '</button>'; }).join('') + '</div><div class="tiny muted" style="margin-top:.2rem">wenig → viel</div></div></div>';
     h += '<div class="field"><label>Aromen</label><div class="chips">' + FLAVORS.map(function (f) { return '<button type="button" data-action="flavor" data-v="' + esc(f) + '">' + esc(f) + '</button>'; }).join('') + '</div></div>';
+    h += '</details>';
     h += '<div class="field"><div class="row between"><label style="margin:0">Bewertung</label><span id="rating-out" class="green" style="font-weight:700">— / 10</span></div>' +
-      '<input type="range" name="rating" min="0" max="10" step="0.5" value="0" data-input="rating" style="margin-top:.5rem"><div class="tiny muted">0 = noch nicht bewertet</div></div>';
+      faceRow(false) + '<input type="range" name="rating" min="0" max="10" step="0.5" value="0" data-input="rating" style="margin-top:.5rem"><div class="tiny muted">0 = noch nicht bewertet</div></div>';
     h += field('Notiz', '<textarea class="input" name="notes" rows="2" placeholder="z. B. Kanalbildung, Puck nass …"></textarea>');
     h += '<label class="check field"><input type="checkbox" name="makeRef"> Als Referenzrezept für diese Bohne setzen</label>';
     h += '<button class="btn primary block" type="submit">Shot speichern</button></form>';
@@ -585,16 +627,18 @@
       st.sw = setInterval(function () {
         var s = (performance.now() - t0) / 1000;
         var de = function (x) { return x.toFixed(1).replace('.', ','); };
-        if (fd && s < fd) { live.textContent = 'Vorlauf ' + de(s) + ' s · Tropfen in ' + de(fd - s) + ' s'; live.className = 'mono small muted'; }
+        var ph = $('#sw-phase');
+        if (ph) { live.textContent = de(s) + ' s'; ph.textContent = fd ? (s < fd ? 'Vorlauf · Tropfen in ' + de(fd - s) + ' s' : '💧 Fluss ' + de(s - fd) + ' s') : ''; ph.className = 'small ' + (fd && s >= fd ? 'amber' : 'muted'); }
+        else if (fd && s < fd) { live.textContent = 'Vorlauf ' + de(s) + ' s · Tropfen in ' + de(fd - s) + ' s'; live.className = 'mono small muted'; }
         else if (fd) { live.textContent = '💧 Fluss ' + de(s - fd) + ' s · gesamt ' + de(s) + ' s'; live.className = 'mono small amber'; }
         else live.textContent = de(s) + ' s';
         f.timeS.value = s.toFixed(1);
       }, 100);
       if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { st.wake = w; }).catch(function () {});
-    } else { stopStopwatch(); toast('Zeit übernommen'); }
+    } else { stopStopwatch(); var fc = $('.brew .faces'); if (fc) fc.scrollIntoView({ behavior: 'smooth', block: 'center' }); else toast('Zeit übernommen'); }
   }
   function stopStopwatch() {
-    if (st.sw) { clearInterval(st.sw); st.sw = null; var btn = $('#sw-btn'); if (btn) { btn.textContent = '▶ Start'; btn.classList.add('amber'); btn.classList.remove('danger'); } }
+    if (st.sw) { clearInterval(st.sw); st.sw = null; var btn = $('#sw-btn'); if (btn) { btn.textContent = btn.classList.contains('brew-btn') ? '↻ Neu starten' : '▶ Start'; btn.classList.add('amber'); btn.classList.remove('danger'); } }
     if (st.wake) { st.wake.release().catch(function () {}); st.wake = null; }
   }
 
@@ -692,6 +736,12 @@
       updateRatio();
     },
     stopwatch: toggleStopwatch,
+    face: function (d, el) {
+      var f = $('form[data-submit="saveShot"]'); f.rating.value = d.v;
+      el.parentNode.querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b === el); });
+      var o = $('#rating-out'); if (o) o.textContent = num(Number(d.v), 1) + ' / 10';
+      if (d.save) { if (!parseNum(f.timeS.value)) { if (st.sw) stopStopwatch(); else return toast('Erst Start drücken', true); } saveShot(f); }
+    },
     seg: function (d, el) {
       var g = d.g, v = g === 'drink' ? d.v : Number(d.v);
       st.form[g] = st.form[g] === v && g !== 'drink' ? null : v;
@@ -826,7 +876,7 @@
     if (f.makeRef.checked || !b.referenceShotId || !get('Shots', b.referenceShotId)) upd.referenceShotId = shot.id;
     put('Beans', upd);
     toast('Shot gespeichert');
-    go(st.form.sessionId ? '#/session/' + st.form.sessionId : '#/bean/' + beanId);
+    go(st.form.sessionId ? '#/session/' + st.form.sessionId : (st.route && st.route.name === 'brew' ? '#/' : '#/bean/' + beanId));
   }
 
   function importFile(input) {
@@ -871,6 +921,7 @@
     var k = e.target.getAttribute('data-input'); if (!k) return;
     if (k === 'listQuery') { st.listQuery = e.target.value; var pos = e.target.selectionStart; st.scrollTop = false; render(); var q = $('#q'); q.focus(); try { q.setSelectionRange(pos, pos); } catch (x) {} }
     if (k === 'ratio') updateRatio();
+    if (k === 'balance') { st.form.balance = Number(e.target.value); e.target.classList.add('set'); $('#bal-out').textContent = balanceText(st.form.balance); return; }
     if (k === 'rating') { var v = parseNum(e.target.value); var o = $('#rating-out'); o.textContent = v > 0 ? num(v, 1) + ' / 10' : '— / 10'; }
   });
   document.addEventListener('change', function (e) {

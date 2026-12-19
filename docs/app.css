@@ -140,3 +140,27 @@ input[type=date].input { -webkit-appearance: none; appearance: none; min-height:
 .banner { display: flex; width: 100%; align-items: center; gap: .3rem; text-align: left; background: rgba(217,119,6,.15); border: 1px solid var(--amber6); color: var(--text); border-radius: 12px; padding: .7rem .9rem; font-size: 14px; }
 .banner span { margin-left: auto; color: var(--amber); font-size: 1.2rem; }
 .card.compact { padding: .75rem .9rem; }
+
+/* Schnell-Bezug */
+.brew-time { text-align: center; margin-top: .3rem; }
+.brew-time #sw-live { font-size: 2.3rem; font-weight: 700; display: block; color: var(--text); }
+.brew-btn { width: 100%; padding: .85rem; font-size: 1.25rem; border-radius: 16px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; }
+.grid3 .stepper button { width: 1.9rem; }
+.grid3 .stepper input { font-size: 14px; }
+.faces { display: grid; grid-template-columns: repeat(5, 1fr); gap: .35rem; margin-top: .3rem; }
+.faces button { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: .45rem 0 .3rem; display: flex; flex-direction: column; align-items: center; }
+.faces button span { font-size: 1.7rem; line-height: 1.1; }
+.faces button small { font-size: 10px; color: var(--muted); }
+.faces button.on { border-color: var(--p400); background: var(--p600); }
+input.bal { width: 100%; margin: .5rem 0 .1rem; opacity: .55; }
+input.bal.set { opacity: 1; }
+details.more { border: 1px solid var(--line); border-radius: 12px; padding: .6rem .8rem; }
+details.more summary { font-size: 13px; color: var(--p300); font-weight: 600; cursor: pointer; }
+details.more[open] summary { margin-bottom: .6rem; }
+.grid3 .stepper input { width: 100%; min-width: 0; padding: 0; }
+.grid3 .field label { font-size: 11px; }
+.brew.stack { gap: .55rem; }
+.brew .field { padding: .55rem .7rem; }
+.brew .grid3 .field { padding: .45rem .45rem; }
+.brew .grid3 .stepper button { height: 2.1rem; }
