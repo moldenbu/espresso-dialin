@@ -164,3 +164,11 @@ details.more[open] summary { margin-bottom: .6rem; }
 .brew .field { padding: .55rem .7rem; }
 .brew .grid3 .field { padding: .45rem .45rem; }
 .brew .grid3 .stepper button { height: 2.1rem; }
+
+.shotline { display: flex; align-items: center; gap: .6rem; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: .6rem .7rem; color: var(--text); }
+.shotline:active { background: var(--line); }
+.sl-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sl-main b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sl-main .tiny { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sl-edit { font-size: 12px; color: var(--p300); font-weight: 600; white-space: nowrap; }
+.iconbtn { white-space: nowrap; font-size: 12px; font-weight: 600; }
