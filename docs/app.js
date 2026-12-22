@@ -24,6 +24,7 @@
   function ageText(days) { if (days === null) return ''; if (days < 14) return days + ' Tage'; return num(days / 7, 1) + ' Wo.'; }
   function dateText(iso) { if (!iso) return ''; var d = new Date(iso); return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' }) + ' ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }); }
   function ratingCls(r) { if (!isNum(r) || r <= 0) return ''; return r >= 8.5 ? 'good' : r >= 7 ? 'mid' : 'bad'; }
+  function targetText() { var fd = firstDrop(); return L.TARGET.tMin + '–' + L.TARGET.tMax + ' s ab erstem Tropfen' + (fd ? ' (= ' + num(L.TARGET.tMin + fd, 1) + '–' + num(L.TARGET.tMax + fd, 1) + ' s ab Start)' : ''); }
   function localDT(iso) { var d = new Date(iso); if (isNaN(d)) return ''; return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
   function parseNum(v) { if (v === '' || v == null) return null; var n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : null; }
 
@@ -564,7 +565,7 @@
       '<input type="hidden" name="rating" value="0"><input type="hidden" name="notes" value=""><input type="checkbox" name="makeRef" hidden>' +
       (settings.showTemp ? '<input type="hidden" name="tempC" value="' + esc(base && isNum(base.tempC) ? base.tempC : '') + '">' : '');
     if (sess) h += '<div class="tiny amber" style="text-align:center">● Shot zählt zum laufenden Dial-In</div>';
-    h += '<div class="brew-time"><span id="sw-live" class="mono">0,0 s</span><div id="sw-phase" class="small muted">Ziel ' + L.TARGET.tMin + '–' + L.TARGET.tMax + ' s' + (m && isNum(m.firstDropS) ? ' · 1. Tropfen nach ' + num(m.firstDropS, 1) + ' s' : '') + '</div></div>';
+    h += '<div class="brew-time"><span id="sw-live" class="mono">0,0 s</span><div id="sw-phase" class="small muted">Ziel: ' + targetText() + '</div></div>';
     h += '<button type="button" id="sw-btn" class="btn amber brew-btn" data-action="stopwatch">▶ Start</button>';
     h += '<input type="hidden" name="timeS" value="">';
     h += '<div class="grid3">' + stepper('In (g)', 'doseIn', v.doseIn, 0.1, 1) + stepper('Mahlgrad', 'grind', v.grind, grindStep(), 2, 'amber') + stepper('Out (g)', 'yieldOut', v.yieldOut, 0.5, 1, '', '<span id="ratio" class="tiny mono muted"></span>') + '</div>';
@@ -593,10 +594,10 @@
     var base = from || refShot(bean);
     var sugg = null, start = null, planned = null;
     // Empfehlung: im laufenden Dial-In immer auf Basis des letzten Shots, sonst nur auf Wunsch
-    if (!ed && base && ((lastSess && !q.from) || q.suggest)) { sugg = L.suggestNext(lastSess || base, { step: grindStep(), smallerIsFiner: settings.smallerIsFiner, secPerStep: sps(), useTemp: settings.showTemp }); }
+    if (!ed && base && ((lastSess && !q.from) || q.suggest)) { sugg = L.suggestNext(lastSess || base, { step: grindStep(), smallerIsFiner: settings.smallerIsFiner, secPerStep: sps(), useTemp: settings.showTemp, firstDropS: firstDrop() }); }
     // Geplantes Startrezept an der Bohne (erster Shot im Dial-In oder ohne Historie)
     if (!ed && !from && (isNum(bean.nextDoseIn) || isNum(bean.nextYieldOut) || (sess && isNum(bean.nextGrind)))) planned = { doseIn: bean.nextDoseIn, yieldOut: bean.nextYieldOut, grind: bean.nextGrind };
-    if (!base && !planned) start = L.startRecipe(bean, all('Beans'), shotsById(), settings.grinderId);
+    if (!base && !planned) start = L.startRecipe(bean, all('Beans'), shotsById(), settings.grinderId, { firstDropS: firstDrop(), step: grindStep(), smallerIsFiner: settings.smallerIsFiner, secPerStep: sps() });
     var v = {
       doseIn: planned && isNum(planned.doseIn) ? planned.doseIn : (base ? base.doseIn : (start ? start.doseIn : 18)),
       grind: isNum(bean.nextGrind) && !from && !q.suggest ? bean.nextGrind : (base ? base.grind : (start ? start.grind : 3.7)),
@@ -623,8 +624,8 @@
       (lastSess ? '<div class="tiny muted" style="margin-top:.2rem">Dial-In Shot ' + (sessShots.length + 1) + ' · letzter: ' + fixed(lastSess.grind, 2) + ', ' + num(lastSess.doseIn, 1) + '→' + num(lastSess.yieldOut, 1) + ' g, ' + num(lastSess.timeS, 1) + ' s' + (lastSess.rating ? ', ' + num(lastSess.rating, 1) + '/10' : '') + '</div>' : '') +
       '<ul>' + sugg.reasons.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') + '</ul>' +
       (!sugg.done ? '<div class="small mono">→ Mahlgrad <span class="amber">' + fixed(v.grind, 2) + '</span> · ' + num(v.doseIn, 1) + ' g → ' + num(v.yieldOut, 1) + ' g (schon eingetragen)</div>' : '') + (manualGrind ? '<div class="tiny muted">Mahlgrad von dir auf der Startseite gesetzt (Empfehlung wäre ' + fixed(sugg.next.grind, 2) + ').</div>' : '') + '</div>';
-    else if (planned) h += '<div class="card suggest"><b>🎯 Startrezept' + (sess ? ' für dein Dial-In' : '') + '</b><div class="small" style="margin-top:.3rem">Mahlgrad ' + fixed(v.grind, 2) + ' · ' + num(v.doseIn, 1) + ' g → ' + num(v.yieldOut, 1) + ' g · Ziel ' + L.TARGET.tMin + '–' + L.TARGET.tMax + ' s. Schon eingetragen.</div></div>';
-    if (start) h += '<div class="card suggest"><b>🎯 Startrezept</b><div class="small" style="margin-top:.3rem">' + num(start.doseIn, 1) + ' g → ' + num(start.yieldOut, 1) + ' g, Mahlgrad ' + fixed(start.grind, 2) + ', Ziel ca. ' + start.timeS + ' s.</div>' +
+    else if (planned) h += '<div class="card suggest"><b>🎯 Startrezept' + (sess ? ' für dein Dial-In' : '') + '</b><div class="small" style="margin-top:.3rem">Mahlgrad ' + fixed(v.grind, 2) + ' · ' + num(v.doseIn, 1) + ' g → ' + num(v.yieldOut, 1) + ' g. Ziel: ' + targetText() + '. Schon eingetragen.</div></div>';
+    if (start) h += '<div class="card suggest"><b>🎯 Startrezept</b><div class="small" style="margin-top:.3rem">' + num(start.doseIn, 1) + ' g → ' + num(start.yieldOut, 1) + ' g, Mahlgrad ' + fixed(start.grind, 2) + (start.corrected ? ' (auf dein Ziel angepasst)' : '') + '. Ziel: ' + targetText() + '.</div>' +
       '<div class="tiny muted" style="margin-top:.3rem">' + (start.similar ? 'Aus ähnlichen Bohnen: ' : 'Median deiner gut bewerteten Bohnen (für bessere Vorschläge Röstgrad und Röster pflegen): ') + esc(start.basedOn.slice(0, 4).join(', ')) + (start.basedOn.length > 4 ? ' …' : '') + '</div></div>';
     h += field('Bohne', '<select class="input" name="beanId" data-change="shotBean">' + beans.map(function (b) { return opt(b.id, (b.isDailyDriver ? '📌 ' : '') + b.name, bean.id); }).join('') + '</select>' +
       (bags.length > 1 ? '<select class="input" name="bagId" style="margin-top:.4rem">' + bags.map(function (g) { return opt(g.id, 'Packung ' + (g.roastDate || 'ohne Datum') + (g.status === 'leer' ? ' (leer)' : ''), bag && bag.id); }).join('') + '</select>' : '<input type="hidden" name="bagId" value="' + esc(bag ? bag.id : '') + '">') +
@@ -634,7 +635,7 @@
       '<div class="row" style="margin-top:.35rem"><div class="stepper" style="flex:1"><button type="button" data-action="step" data-f="timeS" data-d="-1" data-p="1">−</button>' +
       '<input name="timeS" type="number" inputmode="decimal" step="0.1" value="' + (isNum(v.timeS) ? v.timeS.toFixed(1) : '') + '" placeholder="—"><button type="button" data-action="step" data-f="timeS" data-d="1" data-p="1">+</button></div>' +
       '<button type="button" id="sw-btn" class="btn amber" data-action="stopwatch" style="min-width:6rem">▶ Start</button></div>' +
-      (firstDrop() ? '<div class="tiny muted" style="margin-top:.3rem">Gesamtzeit ab Bezugsstart. ' + esc(machine().name) + ': erster Tropfen nach ' + num(firstDrop(), 1) + ' s.</div>' : '') + '</div>';
+      (firstDrop() ? '<div class="tiny muted" style="margin-top:.3rem">Stoppuhr ab Bezugsstart. ' + esc(machine().name) + ': erster Tropfen nach ' + num(firstDrop(), 1) + ' s. Ziel: ' + targetText() + '.</div>' : '') + '</div>';
     h += '<div class="grid2">' + stepper('Out (g)', 'yieldOut', v.yieldOut, 0.5, 1, '', '<span id="ratio" class="tiny mono muted"></span>') +
       (settings.showTemp ? stepper('Temp (°C)', 'tempC', v.tempC, 0.5, 1) : '<div class="field"><label>Getränk</label><div class="seg" data-group="drink">' +
         '<button type="button" data-action="seg" data-g="drink" data-v="espresso"' + (v.drink === 'espresso' ? ' class="on"' : '') + '>Pur</button>' +
@@ -706,7 +707,7 @@
       '<button type="button" data-action="sessGoal" data-id="' + esc(s.id) + '" data-v="milk"' + (s.goal !== 'espresso' ? ' class="on"' : '') + '>Ziel: mit Milch</button>' +
       '<button type="button" data-action="sessGoal" data-id="' + esc(s.id) + '" data-v="espresso"' + (s.goal === 'espresso' ? ' class="on"' : '') + '>Ziel: pur</button></div></div>' +
       '<div class="tiny muted" style="margin-top:.3rem">gestartet ' + new Date(s.startedAt).toLocaleDateString('de-DE') + '</div>' +
-      '<div class="tiny muted" style="margin-top:.3rem">Zielkorridor ' + L.TARGET.tMin + '–' + L.TARGET.tMax + ' s. Pro Shot nur eine Größe ändern.</div></div>';
+      '<div class="tiny muted" style="margin-top:.3rem">Ziel: ' + targetText() + '. Pro Shot nur eine Größe ändern.</div></div>';
     if (!last) {
       h += '<button class="btn amber block" data-action="nav" data-to="#/shot?bean=' + esc(s.beanId) + '&session=' + esc(s.id) + '">☕ Ersten Shot ziehen</button>';
     } else {

@@ -174,7 +174,10 @@
     var step = opts.step || 0.05;
     var finerDir = opts.smallerIsFiner === false ? 1 : -1;
     var sps = opts.secPerStep || null;
-    var t = isNum(shot.timeS) ? shot.timeS : null;
+    // Zielzeit gilt ab dem ersten Tropfen: Vorlauf der Maschine abziehen
+    var pre = isNum(shot.firstDropS) ? shot.firstDropS : (isNum(opts.firstDropS) ? opts.firstDropS : 0);
+    var t = isNum(shot.timeS) ? Math.max(0, round(shot.timeS - pre, 1)) : null;
+    var tl = function (x) { return pre ? 'Fluss ' + de(x) + ' s, gesamt ' + de(round(x + pre, 1)) + ' s' : de(x) + ' s'; };
     var b = isNum(shot.balance) ? shot.balance : null;
     var ratio = ratioOf(shot);
     var reasons = [];
@@ -188,13 +191,13 @@
     var slow = t !== null && t > TARGET.tMax;
 
     if (b !== null && b < 0) {
-      if (fast) { grindSteps = stepsFor(TARGET.tMid - t); reasons.push('Sauer und schnell (' + de(t) + ' s): feiner mahlen, damit mehr extrahiert wird.'); }
+      if (fast) { grindSteps = stepsFor(TARGET.tMid - t); reasons.push('Sauer und schnell (' + tl(t) + '): feiner mahlen, damit mehr extrahiert wird.'); }
       else if (slow) { yieldDelta = 2; reasons.push('Sauer trotz langer Zeit: Ratio verlängern (+2 g Ertrag) statt noch feiner.'); }
       else if (b <= -2) { grindSteps = 1; reasons.push('Deutlich sauer bei passender Zeit: einen Schritt feiner.'); }
       else if (opts.useTemp && isNum(shot.tempC)) { tempDelta = 1; reasons.push('Leicht sauer bei passender Zeit: Temperatur +1 °C.'); }
       else { yieldDelta = 2; reasons.push('Leicht sauer bei passender Zeit: +2 g Ertrag für mehr Extraktion.'); }
     } else if (b !== null && b > 0) {
-      if (slow) { grindSteps = -stepsFor(t - TARGET.tMid); reasons.push('Bitter und langsam (' + de(t) + ' s): gröber mahlen.'); }
+      if (slow) { grindSteps = -stepsFor(t - TARGET.tMid); reasons.push('Bitter und langsam (' + tl(t) + '): gröber mahlen.'); }
       else if (fast) { yieldDelta = -2; reasons.push('Bitter trotz kurzer Zeit: Ratio verkürzen (−2 g), typisch für dunkle Röstungen.'); }
       else if (b >= 2) { grindSteps = -1; reasons.push('Deutlich bitter bei passender Zeit: einen Schritt gröber.'); }
       else if (opts.useTemp && isNum(shot.tempC)) { tempDelta = -1; reasons.push('Leicht bitter: Temperatur −1 °C.'); }
@@ -207,16 +210,16 @@
         doseDelta = 0.5; reasons.push('Ausgewogen, aber dünn: +0,5 g Dosis für mehr Körper.');
       } else if (fast || slow) {
         grindSteps = fast ? stepsFor(TARGET.tMid - t) : -stepsFor(t - TARGET.tMid);
-        reasons.push('Geschmack ausgewogen, Zeit außerhalb 25–32 s: Mahlgrad leicht korrigieren für mehr Stabilität.');
+        reasons.push('Geschmack ausgewogen, Zeit außerhalb ' + TARGET.tMin + '–' + TARGET.tMax + ' s ab erstem Tropfen (' + tl(t) + '): Mahlgrad leicht korrigieren.');
       } else {
         reasons.push('Ausgewogen. Für mehr Süße probiere +1 g Ertrag, sonst als Referenz speichern.');
         yieldDelta = 1;
       }
     } else {
       // Kein Geschmacksurteil: nur nach Zeit
-      if (fast) { grindSteps = stepsFor(TARGET.tMid - t); reasons.push('Zu schnell (' + de(t) + ' s): feiner mahlen. Tipp: Balance (sauer/bitter) angeben, dann wird der Vorschlag genauer.'); }
-      else if (slow) { grindSteps = -stepsFor(t - TARGET.tMid); reasons.push('Zu langsam (' + de(t) + ' s): gröber mahlen.'); }
-      else { reasons.push('Zeit passt. Gib an, ob es sauer oder bitter schmeckt, dann kann ich gezielt nachjustieren.'); }
+      if (fast) { grindSteps = stepsFor(TARGET.tMid - t); reasons.push('Zu schnell (' + tl(t) + '): feiner mahlen. Tipp: Balance (sauer/bitter) angeben, dann wird der Vorschlag genauer.'); }
+      else if (slow) { grindSteps = -stepsFor(t - TARGET.tMid); reasons.push('Zu langsam (' + tl(t) + '): gröber mahlen.'); }
+      else { reasons.push('Zeit passt (' + tl(t) + '). Gib an, ob es sauer oder bitter schmeckt, dann kann ich gezielt nachjustieren.'); }
     }
 
     var next = {
@@ -232,7 +235,8 @@
   /**
    * Startrezept für eine Bohne ohne Shots: Median der Referenz-Shots ähnlicher, gut bewerteter Bohnen.
    */
-  function startRecipe(bean, beans, shotsById, grinderId) {
+  function startRecipe(bean, beans, shotsById, grinderId, opts) {
+    opts = opts || {};
     function refOf(b) { var s = shotsById[b.referenceShotId]; return s && !s.deleted ? s : null; }
     var cands = beans.filter(function (b) {
       var r = refOf(b);
@@ -251,11 +255,24 @@
     function med(k) { var v = refs.map(function (r) { return r[k]; }).filter(isNum); return v.length ? median(v) : null; }
     var dose = med('doseIn') || 18;
     var ratio = median(refs.map(ratioOf).filter(isNum)) || 2;
+    var grind = med('grind');
+    // Referenzen auf das Ziel (Fließzeit ab erstem Tropfen) korrigieren
+    var pre = isNum(opts.firstDropS) ? opts.firstDropS : 0;
+    var flows = refs.map(function (r) { return isNum(r.timeS) ? r.timeS - (isNum(r.firstDropS) ? r.firstDropS : pre) : null; }).filter(isNum);
+    var corr = 0;
+    if (flows.length && isNum(grind) && opts.step) {
+      var dt = TARGET.tMid - median(flows);
+      if (Math.abs(dt) >= 3) {
+        var stp = opts.secPerStep ? clamp(Math.round(Math.abs(dt) / opts.secPerStep), 1, 4) : (Math.abs(dt) > 6 ? 2 : 1);
+        corr = (dt > 0 ? 1 : -1) * stp * (opts.smallerIsFiner === false ? 1 : -1) * opts.step;
+      }
+    }
     return {
       doseIn: round(dose * 2, 0) / 2,
-      grind: round(med('grind'), 2),
+      grind: round(grind + corr, 2),
+      corrected: corr !== 0,
       yieldOut: round(dose * ratio * 2, 0) / 2,
-      timeS: Math.round(med('timeS') || 28),
+      timeS: TARGET.tMid,
       basedOn: basis.map(function (b) { return b.name; }),
       similar: similar.length >= 2
     };
