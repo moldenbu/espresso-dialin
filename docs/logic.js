@@ -6,7 +6,7 @@
   var TABLES = ['Equipment', 'Beans', 'Bags', 'Sessions', 'Shots'];
   var NUMERIC = ['grindStep', 'roastLevel', 'weightG', 'priceEur', 'doseIn', 'grind', 'timeS',
     'yieldOut', 'tempC', 'milkMl', 'rating', 'balance', 'body', 'sweetness', 'roastAgeDays',
-    'updatedAt', 'nextGrind', 'firstDropS'];
+    'updatedAt', 'nextGrind', 'nextDoseIn', 'nextYieldOut', 'firstDropS'];
   var BOOL = ['active', 'decaf', 'isDailyDriver', 'archived', 'inUse', 'deleted'];
 
   // Zielkorridor für die Bezugszeit
