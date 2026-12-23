@@ -190,37 +190,37 @@
     var fast = t !== null && t < TARGET.tMin;
     var slow = t !== null && t > TARGET.tMax;
 
-    if (b !== null && b < 0) {
-      if (fast) { grindSteps = stepsFor(TARGET.tMid - t); reasons.push('Sauer und schnell (' + tl(t) + '): feiner mahlen, damit mehr extrahiert wird.'); }
-      else if (slow) { yieldDelta = 2; reasons.push('Sauer trotz langer Zeit: Ratio verlängern (+2 g Ertrag) statt noch feiner.'); }
-      else if (b <= -2) { grindSteps = 1; reasons.push('Deutlich sauer bei passender Zeit: einen Schritt feiner.'); }
-      else if (opts.useTemp && isNum(shot.tempC)) { tempDelta = 1; reasons.push('Leicht sauer bei passender Zeit: Temperatur +1 °C.'); }
-      else { yieldDelta = 2; reasons.push('Leicht sauer bei passender Zeit: +2 g Ertrag für mehr Extraktion.'); }
+    var dMin = isNum(opts.doseMin) ? opts.doseMin : 17, dMax = isNum(opts.doseMax) ? opts.doseMax : 18;
+    var dose = isNum(shot.doseIn) ? shot.doseIn : null;
+    var taste = b === null ? '' : b <= -2 ? 'Deutlich sauer' : b < 0 ? 'Sauer' : b >= 2 ? 'Deutlich bitter' : b > 0 ? 'Bitter' : 'Ausgewogen';
+    // Mahlgrad ist der Haupthebel. Ertrag bleibt, Dosis nur im erlaubten Bereich.
+    if (fast) {
+      grindSteps = stepsFor(TARGET.tMid - t);
+      reasons.push((taste ? taste + ' und zu schnell' : 'Zu schnell') + ' (' + tl(t) + '): ' + grindSteps + ' Schritt' + (grindSteps > 1 ? 'e' : '') + ' feiner.');
+      if (b !== null && b > 0) reasons.push('Bitter trotz kurzer Zeit kann auf Channeling hindeuten: Puck gleichmäßig verteilen und tampen.');
+    } else if (slow) {
+      grindSteps = -stepsFor(t - TARGET.tMid);
+      reasons.push((taste ? taste + ' und zu langsam' : 'Zu langsam') + ' (' + tl(t) + '): ' + (-grindSteps) + ' Schritt' + (grindSteps < -1 ? 'e' : '') + ' gröber.');
+      if (b !== null && b < 0) reasons.push('Sauer trotz langer Zeit ist oft ungleichmäßige Extraktion. Erst die Zeit ins Ziel bringen, dann den Geschmack neu bewerten.');
+    } else if (b !== null && b < 0) {
+      grindSteps = 1; reasons.push(taste + ' bei passender Zeit (' + tl(t) + '): einen Schritt feiner für mehr Extraktion.');
     } else if (b !== null && b > 0) {
-      if (slow) { grindSteps = -stepsFor(t - TARGET.tMid); reasons.push('Bitter und langsam (' + tl(t) + '): gröber mahlen.'); }
-      else if (fast) { yieldDelta = -2; reasons.push('Bitter trotz kurzer Zeit: Ratio verkürzen (−2 g), typisch für dunkle Röstungen.'); }
-      else if (b >= 2) { grindSteps = -1; reasons.push('Deutlich bitter bei passender Zeit: einen Schritt gröber.'); }
-      else if (opts.useTemp && isNum(shot.tempC)) { tempDelta = -1; reasons.push('Leicht bitter: Temperatur −1 °C.'); }
-      else { yieldDelta = -2; reasons.push('Leicht bitter: −2 g Ertrag.'); }
+      grindSteps = -1; reasons.push(taste + ' bei passender Zeit (' + tl(t) + '): einen Schritt gröber.');
     } else if (b === 0) {
       if ((shot.rating || 0) >= 8) {
         done = true;
         reasons.push('Ausgewogen und gut bewertet. Das kann dein Referenzrezept werden.');
-      } else if (isNum(shot.body) && shot.body <= 2) {
-        doseDelta = 0.5; reasons.push('Ausgewogen, aber dünn: +0,5 g Dosis für mehr Körper.');
-      } else if (fast || slow) {
-        grindSteps = fast ? stepsFor(TARGET.tMid - t) : -stepsFor(t - TARGET.tMid);
-        reasons.push('Geschmack ausgewogen, Zeit außerhalb ' + TARGET.tMin + '–' + TARGET.tMax + ' s ab erstem Tropfen (' + tl(t) + '): Mahlgrad leicht korrigieren.');
+      } else if (isNum(shot.body) && shot.body <= 2 && dose !== null && dose < dMax) {
+        doseDelta = Math.min(0.5, dMax - dose); reasons.push('Ausgewogen, aber dünn: +' + de(doseDelta) + ' g Bohnen für mehr Körper (max. ' + de(dMax) + ' g).');
       } else {
-        reasons.push('Ausgewogen. Für mehr Süße probiere +1 g Ertrag, sonst als Referenz speichern.');
-        yieldDelta = 1;
+        grindSteps = 1; reasons.push('Zeit und Geschmack passen. Für mehr Süße einen Schritt feiner probieren, sonst als Referenz speichern.');
       }
+    } else if (t !== null) {
+      reasons.push('Zeit passt (' + tl(t) + '). Gib an, ob es sauer oder bitter schmeckt, dann kann ich gezielt nachjustieren.');
     } else {
-      // Kein Geschmacksurteil: nur nach Zeit
-      if (fast) { grindSteps = stepsFor(TARGET.tMid - t); reasons.push('Zu schnell (' + tl(t) + '): feiner mahlen. Tipp: Balance (sauer/bitter) angeben, dann wird der Vorschlag genauer.'); }
-      else if (slow) { grindSteps = -stepsFor(t - TARGET.tMid); reasons.push('Zu langsam (' + tl(t) + '): gröber mahlen.'); }
-      else { reasons.push('Zeit passt (' + tl(t) + '). Gib an, ob es sauer oder bitter schmeckt, dann kann ich gezielt nachjustieren.'); }
+      reasons.push('Keine Zeit erfasst. Stoppe den nächsten Shot, dann kann ich den Mahlgrad empfehlen.');
     }
+    if (dose !== null && (dose < dMin || dose > dMax)) { doseDelta = (dose < dMin ? dMin : dMax) - dose; reasons.push('Bohnenmenge auf ' + de(dose + doseDelta) + ' g gesetzt (erlaubt ' + de(dMin) + '–' + de(dMax) + ' g).'); }
 
     var next = {
       doseIn: isNum(shot.doseIn) ? round(shot.doseIn + doseDelta, 1) : shot.doseIn,

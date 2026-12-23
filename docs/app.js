@@ -785,7 +785,9 @@
     step: function (d) {
       var f = $('form[data-submit="saveShot"]'); var el = f[d.f];
       var cur = parseNum(el.value); if (cur === null) cur = d.f === 'timeS' ? 25 : 0;
-      el.value = Math.max(0, cur + Number(d.d)).toFixed(Number(d.p));
+      var nv = Math.max(0, cur + Number(d.d));
+      if (d.f === 'doseIn') nv = Math.min(18, Math.max(17, nv));
+      el.value = nv.toFixed(Number(d.p));
       updateRatio();
     },
     stopwatch: toggleStopwatch,
