@@ -41,7 +41,7 @@
     if (!db) db = {};
     L.TABLES.forEach(function (t) { db[t] = db[t] || []; });
     seq = outbox.reduce(function (m, o) { return Math.max(m, o.seq || 0); }, 0);
-    if (settings.smallerIsFiner === undefined) settings.smallerIsFiner = true;
+    if (settings.smallerIsFiner === undefined || !settings.migFiner) { settings.smallerIsFiner = true; settings.migFiner = true; }
     if (!all('Equipment').length) {
       put('Equipment', { id: 'eq_machine', type: 'machine', name: 'Profitec Go', grindStep: null, notes: '', active: true, createdAt: new Date().toISOString() });
       put('Equipment', { id: 'eq_grinder1', type: 'grinder', name: 'Varia VS3', grindStep: 0.05, notes: '', active: true, createdAt: new Date().toISOString() });
@@ -594,7 +594,7 @@
     var base = from || refShot(bean);
     var sugg = null, start = null, planned = null;
     // Empfehlung: im laufenden Dial-In immer auf Basis des letzten Shots, sonst nur auf Wunsch
-    if (!ed && base && ((lastSess && !q.from) || q.suggest)) { sugg = L.suggestNext(lastSess || base, { step: grindStep(), smallerIsFiner: settings.smallerIsFiner, secPerStep: sps(), useTemp: settings.showTemp, firstDropS: firstDrop() }); }
+    if (!ed && base && ((lastSess && !q.from) || q.suggest)) { sugg = L.suggestNext(lastSess || base, { step: grindStep(), smallerIsFiner: settings.smallerIsFiner, secPerStep: sps(), useTemp: settings.showTemp, firstDropS: firstDrop(), history: sessShots }); }
     // Geplantes Startrezept an der Bohne (erster Shot im Dial-In oder ohne Historie)
     if (!ed && !from && (isNum(bean.nextDoseIn) || isNum(bean.nextYieldOut) || (sess && isNum(bean.nextGrind)))) planned = { doseIn: bean.nextDoseIn, yieldOut: bean.nextYieldOut, grind: bean.nextGrind };
     if (!base && !planned) start = L.startRecipe(bean, all('Beans'), shotsById(), settings.grinderId, { firstDropS: firstDrop(), step: grindStep(), smallerIsFiner: settings.smallerIsFiner, secPerStep: sps() });
@@ -747,7 +747,7 @@
         '<div style="padding-top:1.3rem"><input type="radio" name="activeGrinder" value="' + esc(g.id) + '"' + (settings.grinderId === g.id ? ' checked' : '') + ' title="aktive Mühle"></div></div>';
     });
     h += '<div class="grid2"><button class="btn" data-action="saveEquipment">Speichern</button><button class="btn ghost" data-action="addGrinder">＋ Mühle</button></div>' +
-      '<label class="check"><input type="checkbox" id="set-finer"' + (settings.smallerIsFiner ? ' checked' : '') + ' data-change="finer"> Kleinere Zahl = feiner</label>' +
+      '<label class="check"><input type="checkbox" id="set-finer"' + (settings.smallerIsFiner ? ' checked' : '') + ' data-change="finer"> Kleinere Zahl = feiner (bei der Varia VS3 richtig: an)</label>' +
       '<div class="tiny muted">Der Radio-Knopf markiert die aktive Mühle. Neue Shots werden ihr zugeordnet; ein Mühlenwechsel bleibt so in der Historie sichtbar.' +
       (s ? ' Gelernt: ca. ' + num(s, 1) + ' s Bezugszeit pro Schritt.' : '') + '</div></div>';
 

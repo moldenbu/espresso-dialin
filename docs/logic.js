@@ -185,7 +185,7 @@
 
     function stepsFor(dt) {
       if (sps) return clamp(Math.round(Math.abs(dt) / sps), 1, 4);
-      return Math.abs(dt) > 6 ? 2 : 1;
+      return clamp(Math.round(Math.abs(dt) / 4), 1, 4); // Annahme ca. 4 s pro Schritt
     }
     var fast = t !== null && t < TARGET.tMin;
     var slow = t !== null && t > TARGET.tMax;
@@ -221,6 +221,25 @@
       reasons.push('Keine Zeit erfasst. Stoppe den nächsten Shot, dann kann ich den Mahlgrad empfehlen.');
     }
     if (dose !== null && (dose < dMin || dose > dMax)) { doseDelta = (dose < dMin ? dMin : dMax) - dose; reasons.push('Bohnenmenge auf ' + de(dose + doseDelta) + ' g gesetzt (erlaubt ' + de(dMin) + '–' + de(dMax) + ' g).'); }
+
+    // Dial-In-Verlauf berücksichtigen: nicht zu einem Mahlgrad zurück, der schon zu langsam/zu schnell war
+    var hist = (opts.history || []).filter(function (h) { return h !== shot && isNum(h.grind) && isNum(h.timeS); });
+    if (grindSteps && isNum(shot.grind) && hist.length) {
+      var fineness = function (g) { return finerDir * g; }; // größer = feiner
+      var prop = shot.grind + finerDir * grindSteps * step;
+      var flowOf = function (h) { return h.timeS - (isNum(h.firstDropS) ? h.firstDropS : (isNum(opts.firstDropS) ? opts.firstDropS : 0)); };
+      var slowG = hist.filter(function (h) { return flowOf(h) > TARGET.tMax; }).map(function (h) { return h.grind; });
+      var fastG = hist.filter(function (h) { return flowOf(h) < TARGET.tMin; }).map(function (h) { return h.grind; });
+      if (grindSteps < 0 && slowG.length) {
+        var coarsestSlow = slowG.sort(function (a, c) { return fineness(a) - fineness(c); })[0];
+        if (fineness(prop) >= fineness(coarsestSlow)) { prop = coarsestSlow - finerDir * step; reasons.push('Bei ' + String(round(coarsestSlow, 2)).replace('.', ',') + ' lief es schon zu langsam, deshalb gleich auf ' + String(round(prop, 2)).replace('.', ',') + '.'); }
+      }
+      if (grindSteps > 0 && fastG.length) {
+        var finestFast = fastG.sort(function (a, c) { return fineness(c) - fineness(a); })[0];
+        if (fineness(prop) <= fineness(finestFast)) { prop = finestFast + finerDir * step; reasons.push('Bei ' + String(round(finestFast, 2)).replace('.', ',') + ' lief es schon zu schnell, deshalb gleich auf ' + String(round(prop, 2)).replace('.', ',') + '.'); }
+      }
+      grindSteps = Math.round((prop - shot.grind) / (finerDir * step));
+    }
 
     var next = {
       doseIn: isNum(shot.doseIn) ? round(shot.doseIn + doseDelta, 1) : shot.doseIn,
