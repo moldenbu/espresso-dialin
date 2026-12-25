@@ -919,6 +919,14 @@
   render();
   setStatus(configured() ? (outbox.length ? 'pending' : 'ok') : 'local');
   syncNow();
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    // Neue Version übernommen: einmal neu laden, aber nie während einer Eingabe
+    var hadWorker = !!navigator.serviceWorker.controller, reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (hadWorker && !reloaded && !isFormRoute() && !typing()) { reloaded = true; location.reload(); }
+      hadWorker = true;
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(function () {});
+  }
   window.__edi = { get db() { return db; }, get outbox() { return outbox; }, settings: function () { return settings; } };
 })();
