@@ -1,6 +1,6 @@
 /* Service Worker: App-Dateien offline verfügbar machen. Daten laufen über localStorage + Sync. */
 // Bei jeder Änderung VERSION hier und ?v= in index.html gemeinsam hochzählen, sonst mischt das iPhone alte und neue Dateien
-var VERSION = '13', CACHE = 'edi-v' + VERSION;
+var VERSION = '14', CACHE = 'edi-v' + VERSION;
 var FILES = ['./', 'index.html', 'app.css?v=' + VERSION, 'logic.js?v=' + VERSION, 'app.js?v=' + VERSION, 'manifest.webmanifest', 'fonts/inter.woff2', 'fonts/space-grotesk.woff2',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 

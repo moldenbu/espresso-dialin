@@ -126,3 +126,17 @@ Unter **Einstellungen → Maschine und Mühle** steht bei jeder Maschine **„Er
 Damit das Feld auch im Sheet landet, einmal den Code in Apps Script ersetzen (Code.gs wie in Schritt 3b neu kopieren und einfügen, speichern) und neu bereitstellen (siehe unten). Danach legt das Script neue Felder künftig selbst als Spalte an.
 
 Wird `Code.gs` später geändert: **Bereitstellen → Bereitstellungen verwalten → ✏️ Bearbeiten → Version: „Neue Version“ → Bereitstellen.** Die URL bleibt gleich.
+
+## Nächtliches Backup in Google Drive (25.12.2026)
+
+Das Script kopiert jede Nacht zwischen 3 und 4 Uhr das ganze Sheet in den Drive-Ordner **„Espresso Backups“**. Die letzten 30 Tage bleiben vollständig erhalten, danach das Backup von jedem Monatsersten. Ältere landen im Papierkorb.
+
+Einmalig einrichten (Rechner, etwa 5 Minuten):
+
+1. Sheet „Espresso DB“ öffnen → **Erweiterungen → Apps Script**.
+2. Den alten Code komplett löschen, den neuen aus [`backend/Code.gs`](https://github.com/moldenbu/espresso-dialin/blob/main/backend/Code.gs) einfügen, speichern.
+3. Oben im Auswahlfeld **`setupBackup`** wählen → **„Ausführen“** → Berechtigungen bestätigen (alle Häkchen setzen). Im Protokoll steht danach **„Backup fertig: …“**.
+4. **Bereitstellen → Bereitstellungen verwalten → ✏️ Bearbeiten → Version: „Neue Version“ → Bereitstellen.** Die URL bleibt gleich.
+5. Auf dem iPhone die App ganz schließen und neu öffnen, dann in den Einstellungen bei der Google-Sheet-Verbindung einmal **„Verbindung speichern“** antippen. Damit gehen auch die Werte ins Sheet, die bisher nur auf dem iPhone lagen.
+
+**Wiederherstellen:** Backup in Drive öffnen und die betroffenen Zeilen ins Sheet „Espresso DB“ kopieren. Dabei in der Spalte `updatedAt` einen höheren Wert als bisher eintragen, sonst überschreibt die App die Zeilen wieder.

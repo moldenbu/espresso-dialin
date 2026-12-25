@@ -39,6 +39,15 @@ var TEXT_COLUMNS = ['id', 'beanId', 'bagId', 'sessionId', 'grinderId', 'machineI
 
 var BOOL_COLUMNS = ['active', 'decaf', 'isDailyDriver', 'archived', 'inUse', 'deleted'];
 
+// Später ergänzte Spalten: Leere Zellen heißen hier „noch nicht übertragen“, nicht „gelöscht“.
+var LATE_COLUMNS = ['firstDropS', 'machineId', 'inUse'];
+
+// Nächtliches Backup in Google Drive
+var BACKUP_FOLDER = 'Espresso Backups';
+var BACKUP_PREFIX = 'Espresso DB Backup ';
+var BACKUP_HOUR = 3;        // zwischen 3 und 4 Uhr
+var BACKUP_KEEP_DAYS = 30;  // danach bleibt nur das Backup vom Monatsersten
+
 /* ------------------------------------------------------------------ */
 /* Einrichtung                                                          */
 /* ------------------------------------------------------------------ */
@@ -233,6 +242,8 @@ function readTable_(sh) {
       var o = {};
       headers.forEach(function (h, i) {
         var v = r[i];
+        // Noch nie befüllte Zelle: Feld weglassen, damit die App ihren lokalen Wert behält
+        if (v === '' && LATE_COLUMNS.indexOf(h) !== -1) return;
         if (v instanceof Date) v = Utilities.formatDate(v, tz, 'yyyy-MM-dd');
         if (BOOL_COLUMNS.indexOf(h) !== -1) v = (v === true || v === 'TRUE' || v === 'true');
         o[h] = v;
@@ -271,4 +282,79 @@ function onEdit(e) {
   var stamp = [];
   for (var i = 0; i < n; i++) stamp.push([Date.now()]);
   sh.getRange(e.range.getRow(), col, n, 1).setValues(stamp);
+}
+
+/* ------------------------------------------------------------------ */
+/* Nächtliches Backup: Kopie des ganzen Sheets in den Drive-Ordner      */
+/* „Espresso Backups“. Einmal `setupBackup` ausführen, danach läuft es  */
+/* jede Nacht von selbst. Schlägt ein Lauf fehl, meldet Google das per  */
+/* E-Mail.                                                              */
+/* ------------------------------------------------------------------ */
+
+/** Einmal ausführen: richtet den nächtlichen Lauf ein und legt sofort ein Backup an. */
+function setupBackup() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'nightlyBackup') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('nightlyBackup').timeBased().everyDays(1).atHour(BACKUP_HOUR)
+    .inTimezone('Europe/Berlin').create();
+  nightlyBackup();
+}
+
+function nightlyBackup() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var folder = backupFolder_();
+  var name = BACKUP_PREFIX + Utilities.formatDate(new Date(), 'Europe/Berlin', 'yyyy-MM-dd HHmm');
+
+  // Sperre, damit während der Kopie kein Abgleich der App dazwischenschreibt
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  var copy;
+  try {
+    SpreadsheetApp.flush();
+    copy = DriveApp.getFileById(ss.getId()).makeCopy(name, folder);
+    checkBackup_(ss, SpreadsheetApp.openById(copy.getId()));
+  } finally {
+    lock.releaseLock();
+  }
+  pruneBackups_(folder); // erst aufräumen, wenn das neue Backup geprüft ist
+  Logger.log('Backup fertig: ' + name + ' · ' + copy.getUrl());
+}
+
+function backupFolder_() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('BACKUP_FOLDER_ID');
+  if (id) {
+    try {
+      var known = DriveApp.getFolderById(id);
+      if (!known.isTrashed()) return known;
+    } catch (err) { /* Ordner gelöscht: unten neu suchen oder anlegen */ }
+  }
+  var it = DriveApp.getRootFolder().getFoldersByName(BACKUP_FOLDER);
+  var folder = null;
+  while (it.hasNext() && !folder) { var f = it.next(); if (!f.isTrashed()) folder = f; }
+  if (!folder) folder = DriveApp.createFolder(BACKUP_FOLDER);
+  props.setProperty('BACKUP_FOLDER_ID', folder.getId());
+  return folder;
+}
+
+function checkBackup_(source, copy) {
+  Object.keys(TABLES).forEach(function (name) {
+    var a = source.getSheetByName(name);
+    var b = copy.getSheetByName(name);
+    if (a && (!b || a.getLastRow() !== b.getLastRow())) {
+      throw new Error('Backup unvollständig: Blatt ' + name);
+    }
+  });
+}
+
+/** Legt nur eigene, alte Backups in den Papierkorb (dort noch 30 Tage wiederherstellbar). */
+function pruneBackups_(folder) {
+  var limit = Utilities.formatDate(new Date(Date.now() - BACKUP_KEEP_DAYS * 86400000), 'Europe/Berlin', 'yyyy-MM-dd');
+  var files = folder.getFiles();
+  while (files.hasNext()) {
+    var f = files.next();
+    var m = /^Espresso DB Backup (\d{4}-\d{2}-(\d{2})) \d{4}$/.exec(f.getName());
+    if (m && m[1] < limit && m[2] !== '01') f.setTrashed(true);
+  }
 }

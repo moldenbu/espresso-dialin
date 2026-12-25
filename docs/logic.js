@@ -21,6 +21,7 @@
   }
   function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
   function isNum(v) { return typeof v === 'number' && isFinite(v); }
+  function isBlank(v) { return v === null || v === undefined || v === false || String(v) === ''; }
   function de(n) { return String(round(n, 1)).replace('.', ','); }
 
   /** Server-Zeile in saubere Typen bringen ('' → null, Zahlen, Booleans). */
@@ -66,7 +67,17 @@
         if (pend[r.id]) return;
         var l = map[r.id];
         // Felder, die der Server (noch) nicht kennt, bleiben erhalten
-        if (!l || (r.updatedAt || 0) >= (l.updatedAt || 0)) map[r.id] = l ? Object.assign({}, l, r) : r;
+        if (!l || (r.updatedAt || 0) >= (l.updatedAt || 0)) {
+          map[r.id] = l ? Object.assign({}, l, r) : r;
+          // Gleicher Stand, aber Server-Feld leer (z. B. gerade neu angelegte Spalte): lokalen Wert behalten und nachsenden
+          if (l && r.updatedAt === l.updatedAt) {
+            var lost = Object.keys(r).filter(function (k) { return isBlank(r[k]) && !isBlank(l[k]); });
+            if (lost.length) {
+              lost.forEach(function (k) { map[r.id][k] = l[k]; });
+              requeue.push({ table: t, row: map[r.id] });
+            }
+          }
+        }
         else requeue.push({ table: t, row: l }); // lokal neuer, aber nicht gesendet → nachsenden
       });
       Object.keys(map).forEach(function (id) {
