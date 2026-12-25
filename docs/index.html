@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Espresso">
-  <meta name="theme-color" content="#0b1922">
+  <meta name="theme-color" content="#0b1416">
   <title>Espresso Dial-In</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -15,35 +15,27 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <header class="top">
-    <h1 id="title"><span>☕</span><span>Espresso Dial-In</span></h1>
-    <button id="sync-status" class="pill" data-action="syncNow">Lokal</button>
+  <div class="statusleiste"></div>
+  <header class="kopf">
+    <h1 id="title" class="z">Start</h1>
+    <button id="sync-status" class="sync" data-action="syncNow">Kein Sheet verbunden</button>
   </header>
 
   <main id="view"></main>
 
-  <div id="toast" class="hidden"></div>
+  <div class="knopfleiste"><button class="pille breit" data-action="quickShot">Shot erfassen</button></div>
+  <nav class="tabs" aria-label="Bereiche"><div>
+    <button id="nav-home" data-action="nav" data-to="#/"><span class="ik"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9H3z"/></svg></span>Start</button>
+    <button id="nav-list" data-action="nav" data-to="#/beans"><span class="ik"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4c5-3 12 3 12 9s-5 10-10 7S2 7 7 4zM7 4c1 6 8 8 7 16"/></svg></span>Bohnen</button>
+    <button id="nav-shots" data-action="nav" data-to="#/shots"><span class="ik"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM17 9h2a2 2 0 0 1 0 5h-2M8 5V3M12 5V3"/></svg></span>Shots</button>
+    <button id="nav-report" data-action="nav" data-to="#/report"><span class="ik"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10h4v10zM10 20V4h4v16zM16 20v-7h4v7z"/></svg></span>Report</button>
+    <button id="nav-settings" data-action="nav" data-to="#/settings"><span class="ik"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M19 7h1M4 17h1M11 17h9M16 4.500a2.500 2.500 0 1 0 0 5a2.500 2.500 0 0 0 0-5M8 14.500a2.500 2.500 0 1 0 0 5a2.500 2.500 0 0 0 0-5"/></svg></span>Einstellungen</button>
+  </div></nav>
 
-  <nav class="tabs">
-    <div>
-      <button id="nav-list" data-action="nav" data-to="#/">
-        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/></svg>
-        Start
-      </button>
-      <button id="nav-shot" data-action="quickShot">
-        <span class="plus"><svg fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" d="M12 5v14M5 12h14"/></svg></span>
-        Shot
-      </button>
-      <button id="nav-report" data-action="nav" data-to="#/report">
-        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M5 20V10M12 20V4M19 20v-7"/></svg>
-        Report
-      </button>
-      <button id="nav-settings" data-action="nav" data-to="#/settings">
-        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.3 4.3c.4-1.7 2.9-1.7 3.4 0a1.7 1.7 0 002.6 1.1c1.5-.9 3.3.8 2.4 2.4a1.7 1.7 0 001 2.5c1.8.4 1.8 2.9 0 3.4a1.7 1.7 0 00-1 2.5c.9 1.6-.9 3.3-2.4 2.4a1.7 1.7 0 00-2.6 1.1c-.4 1.7-2.9 1.7-3.4 0a1.7 1.7 0 00-2.5-1.1c-1.6.9-3.4-.8-2.5-2.4a1.7 1.7 0 00-1-2.5c-1.7-.5-1.7-3 0-3.4a1.7 1.7 0 001-2.5c-.9-1.6.9-3.3 2.5-2.4a1.7 1.7 0 002.5-1.1z"/><circle cx="12" cy="12" r="3"/></svg>
-        Einstellungen
-      </button>
-    </div>
-  </nav>
+  <div id="fenster">
+    <button class="zu" data-action="closeOutside" aria-label="Fenster schließen" tabindex="-1"></button>
+    <div id="blatt" role="dialog" aria-modal="true" aria-labelledby="blatt-titel" tabindex="-1"></div>
+  </div>
 
   <script src="logic.js"></script>
   <script src="app.js"></script>

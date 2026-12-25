@@ -83,18 +83,18 @@ GitHub zeigt die App nur an, wenn das Projekt öffentlich ist (im kostenlosen Ko
 1. In der App unten rechts auf **„Einstellungen“**.
 2. **Web-App-URL**: die `/exec`-Adresse aus 3d einfügen.
 3. **API-Token**: den Code aus 3c einfügen.
-4. **„Speichern & testen“** antippen. Oben rechts muss **„✓ Synchron“** stehen.
+4. **„Verbindung speichern“** antippen. Oben rechts muss **„Im Sheet gespeichert“** stehen.
 
 Tipp: URL und Token am Rechner in die Notizen-App schreiben, dann sind sie über iCloud direkt am iPhone zum Kopieren da.
 
 ### 4c. Alte Daten importieren
-1. Weiter unten in den Einstellungen bei **„Backup aus alter App importieren“** auf **„Datei auswählen“**.
+1. Weiter unten in den Einstellungen bei **„Import“** auf **„Datei auswählen“**.
 2. Die Datei aus Schritt 1 wählen.
 3. Es erscheint „… Einträge importiert“, die Bohnenliste ist wieder da.
 4. Nach ein paar Sekunden stehen die Daten auch im Google Sheet.
 
 ### 4d. Mühle prüfen
-Unter **Equipment** ist **Varia VS3** mit Schrittweite **0,05** eingetragen, „Kleinere Zahl = feiner“ ist aktiv. Passt das, musst du nichts tun.
+Unter **Maschine und Mühle** ist **Varia VS3** mit Schrittweite **0,05** eingetragen, „Kleinere Zahl ist feiner“ ist aktiv. Passt das, musst du nichts tun.
 
 **Fertig.** Das alte Homescreen-Icon kannst du löschen, sobald alles da ist.
 
@@ -102,24 +102,26 @@ Unter **Equipment** ist **Varia VS3** mit Schrittweite **0,05** eingetragen, „
 
 ## So benutzt du die App
 
-- **Shot loggen:** In der Liste auf **„☕ Shot“** bei der Bohne. Werte stehen schon vom letzten Mal drin. Stoppuhr starten, Ertrag eintragen, kurz Geschmack antippen (sauer/bitter, Körper, Süße), speichern.
-- **Neue Bohne einstellen:** Bohne öffnen → **„🎯 Dial-In starten“** → die App schlägt ein Startrezept vor und nach jedem Shot den nächsten Schritt. Wenn es passt: **„✓ Gefunden“**, dann ist das dein Referenzrezept.
-- **± in der Liste** merkt sich nur den Mahlgrad für den nächsten Shot.
-- **Neue Packung** derselben Bohne: Bohne öffnen → „Neue Packung“ mit Röstdatum.
-- Oben rechts siehst du den Sync: **„✓ Synchron“** = alles im Sheet, **„x offen“** = wird gleich gesendet, **„⚠︎ Offline“** = wird nachgeholt, sobald Netz da ist.
+- **Shot erfassen:** Auf Start oder Shots unten auf **„Shot erfassen“**. Die Werte stehen schon drin. Uhr zusammen mit der Pumpe starten, stoppen, Geschmack und Note antippen, speichern.
+- **Neue Bohne einstellen:** Bohne öffnen, **„Dial-In starten“**. Die Empfehlung steht im Fenster, sobald du den nächsten Shot erfasst. Wenn es passt: **„Dial-In beenden, Rezept passt“**, dann wird der beste Shot dein Rezept.
+- **Startseite:** Bohne öffnen und unter „Auf der Startseite“ wählen: Hauptbohne, auch zeigen oder nicht zeigen.
+- **Shot ändern oder löschen:** Shot antippen. Gelöschtes lässt sich 10 Sekunden lang zurückholen.
+- **Neue Packung:** Bohne öffnen, „Packungen“ aufklappen.
+- Oben rechts siehst du den Stand: **„Im Sheet gespeichert“** = alles im Sheet, **„x noch offen“** = wird gleich gesendet, **„Offline“** = wird nachgeholt, sobald Netz da ist.
+- Hell und dunkel folgt der Einstellung des iPhones. Das Design folgt der Coach-Guideline.
 
 ## Wenn etwas nicht klappt
 
 | Anzeige | Ursache | Lösung |
 |---|---|---|
-| „⚠︎ Token falsch“ | Token nicht vollständig kopiert | In Apps Script erneut `setup` ausführen, Token neu kopieren |
-| „⚠︎ Offline“ trotz Internet | URL falsch oder Zugriff nicht „Jeder“ | URL muss auf `/exec` enden; Bereitstellung prüfen (3d) |
+| „Token falsch“ | Token nicht vollständig kopiert | In Apps Script erneut `setup` ausführen, Token neu kopieren |
+| „Offline“ trotz Internet | URL falsch oder Zugriff nicht „Jeder“ | URL muss auf `/exec` enden; Bereitstellung prüfen (3d) |
 | Seite zeigt 404 | Pages noch nicht aktiv | Schritt 2 prüfen, 2 Minuten warten |
 | App zeigt alte Version | iPhone-Cache | App schließen und neu öffnen (zweimal) |
 
 ## Update: Zeit bis zum ersten Tropfen (18.12.2026)
 
-Unter **Einstellungen → Equipment** hat jede Maschine jetzt das Feld **„1. Tropfen (s)“** (Profitec Go: 10 s voreingestellt). Die Stoppuhr zeigt damit erst den Vorlauf mit Countdown, dann die Fließzeit. Gespeichert wird die Gesamtzeit; in der Shot-Liste steht die Fließzeit in Klammern.
+Unter **Einstellungen → Maschine und Mühle** steht bei jeder Maschine **„Erster Tropfen nach“** (Profitec Go: 10 s voreingestellt). Die Stoppuhr zeigt damit erst den Vorlauf mit Countdown, dann die Fließzeit. Gespeichert wird die Gesamtzeit; in der App steht die Zeit ab dem ersten Tropfen.
 
 Damit das Feld auch im Sheet landet, einmal den Code in Apps Script ersetzen (Code.gs wie in Schritt 3b neu kopieren und einfügen, speichern) und neu bereitstellen (siehe unten). Danach legt das Script neue Felder künftig selbst als Spalte an.
 
