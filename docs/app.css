@@ -132,7 +132,8 @@ main { padding-bottom: calc(var(--tabs) + 24px); display: flex; flex-direction: 
 select.eingabe { -webkit-appearance: none; appearance: none; text-overflow: ellipsis; padding-right: 36px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%23788a86' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
 input[type=date].eingabe, input[type=datetime-local].eingabe { -webkit-appearance: none; appearance: none; }
 .feld { display: block; font-size: 0.8125rem; color: var(--mute); } .feld .eingabe { display: block; margin-top: 4px; } .feld + .feld, .felder > * + * { margin-top: 12px; }
-.regler { min-height: 56px; display: flex; align-items: center; gap: 6px; }
+.fehler { color: var(--r-ink); }
+.regler { min-height: 56px; padding: 6px 0; display: flex; align-items: center; gap: 6px; }
 .regler input { width: 4.125rem; min-height: 44px; border: 0; background: none; text-align: center; font-size: 1.0625rem; font-family: "Space Grotesk", Inter, sans-serif; font-weight: 600; padding: 0; border-radius: 8px; }
 .karte.eng { padding: 0 10px 0 16px; } .karte.eng > * + * { border-top: 1px solid var(--line); }
 .bohnenwahl { display: flex; align-items: center; min-height: 56px; gap: 12px; position: relative; }
@@ -185,4 +186,5 @@ nav.tabs button.on { color: var(--acc-ink); font-weight: 700; } nav.tabs .on .ik
 #blatt .bkopf { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 16px 10px; } #blatt h2 { font-size: 1.375rem; line-height: 1.15; overflow-wrap: anywhere; }
 #blatt .inhalt { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; min-height: 0; padding: 0 16px 16px; display: flex; flex-direction: column; gap: 12px; } #blatt .inhalt > * { flex: none; }
 #blatt .fuss { flex: none; padding: 8px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); } #blatt .fuss .meldung { padding: 0 4px 8px; }
-.zwei .feld + .feld { margin-top: 0; } .rat details { margin-bottom: -12px; }
+.zwei .feld + .feld { margin-top: 0; } .rat details:not([open]) { margin-bottom: -12px; } .rat details p + p { margin-top: 6px; }
+#zeit-hand .regler + .regler { border-top: 1px solid var(--line); }

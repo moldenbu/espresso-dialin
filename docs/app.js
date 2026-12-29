@@ -451,7 +451,7 @@
     h += '<section class="karte"><h3 class="titel" style="margin-bottom:8px">Auf der Startseite</h3><div class="wahl" role="group" aria-label="Auf der Startseite">' + [['dd', 'Hauptbohne'], ['use', 'Auch zeigen'], ['', 'Nicht zeigen']].map(function (o) { return '<button data-action="place" data-id="' + esc(b.id) + '" data-v="' + o[0] + '" aria-pressed="' + (place === o[0]) + '"' + (place === o[0] ? ' class="on"' : '') + '>' + o[1] + '</button>'; }).join('') + '</div></section>';
 
     var proc = PROCESSES.filter(function (p) { return p[0] && p[0] === b.process; }).map(function (p) { return p[1]; })[0];
-    var info = [['Rösterei', b.roaster], ['Mischung', b.composition], ['Herkunft', b.origin], ['Aufbereitung', proc], ['Röstgrad', ROAST[b.roastLevel || 0]], ['Geschmack', b.roasterNotes], ['Koffein', b.decaf ? 'entkoffeiniert' : ''], [recipeSource(b.roasterRecipe).label, recipeSource(b.roasterRecipe).text], ['Deine Notiz', b.notes]].filter(function (x) { return x[1]; });
+    var info = [['Rösterei', b.roaster], ['Mischung', b.composition], ['Herkunft', b.origin], ['Aufbereitung', proc], ['Röstgrad', ROAST[b.roastLevel || 0]], ['Geschmack', b.roasterNotes], ['Koffein', b.decaf ? 'entkoffeiniert' : ''], [recipeSource(b.roasterRecipe).label, recipeText(recipeSource(b.roasterRecipe).text)], ['Deine Notiz', b.notes]].filter(function (x) { return x[1]; });
     var url = /^https?:\/\//.test(b.infoSource || '') ? b.infoSource : '';
     h += '<section class="karte liste"><details><summary><span>Über die Bohne</span></summary><div class="innen">' + info.map(function (i) { return '<div class="paar"><span>' + i[0] + '</span><span>' + esc(i[1]) + '</span></div>'; }).join('') +
       (url ? '<div class="paar"><span>Quelle</span><span><a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(url.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]) + '</a></span></div>' : '') +
@@ -591,7 +591,11 @@
     else if (f !== null && !isNum(bal)) why = 'Die Zeit passt mit ' + num(f, 1) + ' Sekunden. Gib diesmal an, ob er sauer oder bitter schmeckt.';
     else if (f === null && !isNum(bal)) why = 'Beim letzten Shot fehlt die Zeit. Starte diesmal die Uhr, dann bekommst du eine Empfehlung.';
     else why = sugg.done ? 'Der letzte Shot war ausgewogen und gut bewertet.' : sugg.reasons[0].replace(/Ø/g, 'Schnitt');
-    return { title: title, why: why, more: sugg.reasons.slice(1) };
+    // Der Satz nennt den Grund für genau diesen Mahlgrad, auch wenn er aus früheren Shots kommt
+    var more = sugg.reasons.slice(1), mid = more.filter(function (r) { return /^Bei .+ lief es zu schnell, bei /.test(r); })[0], stay = more.filter(function (r) { return /deshalb bleibt es hier/.test(r); })[0];
+    if (mid) { more = [why].concat(more.filter(function (r) { return r !== mid && !/deshalb gleich auf/.test(r); })); why = mid.replace(/, deshalb .*$/, '.'); }
+    else if (stay) { more = more.filter(function (r) { return r !== stay; }); why = 'Die Zeit passt, und einen Schritt ' + (bal > 0 ? 'gröber lief es schon zu schnell.' : 'feiner lief es schon zu langsam.'); }
+    return { title: title, why: why, more: more };
   }
   function comma(v, d) { return v.toFixed(d).replace('.', ','); }
   function stepper(label, sub, name, val, step, dec, extra) {
@@ -612,14 +616,21 @@
     var k = m[2].charAt(0).toUpperCase() + m[2].slice(1).toLowerCase();
     return { label: (k === 'Rösterei' ? 'Rezept der Rösterei' : 'Rezept laut ' + k) + (m[3] ? ', ' + m[3].trim() : ''), text: m[1].trim() };
   }
-  /* Rezept zur Sorte, ganz oben beim nächsten Shot. Der Hinweis nennt nur, was von Michaels festen Vorgaben abweichen kann. */
+  /* Rezepttext in den Wörtern der App: keine Pfeile und Kürzel, Menge immer als Bohnen und Espresso */
+  function recipeText(t) {
+    return t.trim().replace(/^((?:ca\. )?[\d.,]+(?:\s*(?:–|-|bis)\s*[\d.,]+)?\s*g)(?=\s*,)/, '$1 Bohnen').replace(/\bErtrag\b/g, 'Espresso').replace(/\bmind\./gi, 'mindestens').replace(/\b(\d+)\s*(s|g|ml)\b/g, '$1 $2')
+      .replace(/(\d\s*g)(?:\s+Bohnen)?\s*(?:→|->)\s*((?:ca\.\s*)?[\d.,]+(?:\s*(?:–|-|bis)\s*[\d.,]+)?\s*(?:g|ml))(?:\s+Espresso)?/g, '$1 Bohnen, $2 Espresso')
+      .replace(/\s*\((1\s*:\s*[^()]+)\)/g, ', Verhältnis $1').replace(/\b(Ratio|Brew Ratio)\b/gi, 'Verhältnis')
+      .replace(/\b1\s*:\s*(\d+(?:[.,]\d+)?)\s*(?:–|-|bis)\s*(?:1\s*:\s*)?(\d+(?:[.,]\d+)?)/g, '1 zu $1 bis $2').replace(/\b1\s*:\s*(\d)/g, '1 zu $1');
+  }
+  /* Rezept zur Sorte, ganz oben beim nächsten Shot. Weicht es von den festen Zielen ab, nennt ein Satz, was weiter gilt. */
   function recipeCard(b) {
     var raw = String(b.roasterRecipe || '').trim(); if (!raw) return '';
-    var src = recipeSource(raw), text = src.text, T = L.TARGET, hints = [];
-    var d = /(\d+(?:[.,]\d+)?)(?:\s*(?:–|-|bis)\s*(\d+(?:[.,]\d+)?))?\s*g(?![a-zäöü])(?!\s*(?:Ertrag|Espresso))/i.exec(text);
-    if (d && (parseNum(d[1]) > 18 || parseNum(d[2] || d[1]) < 17)) hints.push('Deine Bohnenmenge bleibt bei 17 bis 18 g.');
-    if (/\d\s*(s|sek\.?|sekunden)(?![a-zäöü])/i.test(text)) hints.push('Die Zeit kann ab Start der Pumpe gemeint sein. Dein Ziel bleibt ' + T.tMin + ' bis ' + T.tMax + ' s ab dem ersten Tropfen.');
-    return '<section class="karte rezept"><h3 class="klein">' + esc(src.label) + '</h3><p class="z ' + (text.length > 70 ? 'titel' : 'aussage') + '">' + esc(text) + '</p>' + (hints.length ? '<p class="klein">' + hints.join(' ') + '</p>' : '') + '</section>';
+    var src = recipeSource(raw), text = recipeText(src.text), T = L.TARGET, keep = [];
+    var d = /(\d+(?:[.,]\d+)?)(?:\s*(?:–|-|bis)\s*(\d+(?:[.,]\d+)?))?\s*g(?![a-zäöü])(?!\s*Espresso)/i.exec(text);
+    if (d && (parseNum(d[1]) > 18 || parseNum(d[2] || d[1]) < 17)) keep.push('17 bis 18 g Bohnen');
+    if (/\d\s*(s|sek\.?|sekunden)(?![a-zäöü])/i.test(text)) keep.push(T.tMin + ' bis ' + T.tMax + ' s ab dem ersten Tropfen');
+    return '<section class="karte rezept"><h3 class="klein">' + esc(src.label) + '</h3><p class="z ' + (text.length > 70 ? 'titel' : 'aussage') + '">' + esc(text) + '</p>' + (keep.length ? '<p class="klein">Für dich gilt weiter: ' + keep.join(' und ') + '.</p>' : '') + '</section>';
   }
   function viewShot(q, ed) {
     var beans = all('Beans').filter(function (b) { return !b.archived; }).sort(function (a, b) { return (b.isDailyDriver - a.isDailyDriver) || a.name.localeCompare(b.name, 'de'); });
@@ -706,12 +717,13 @@
     var t = parseNum(f.timeS.value), pre = st.form.pre, run = !!st.sw, fl = t === null ? null : L.round(t - (pre || 0), 1), T = L.TARGET, m = $('#sw-mark');
     var one = function (x) { return comma(x, 1); };
     $('#sw-name').textContent = pre === null ? 'Gesamtzeit' : 'Zeit ab dem ersten Tropfen'; $('#sw-skala').style.display = pre === null ? 'none' : '';
-    $('#sw-live').textContent = fl === null ? '–' : (run ? one(Math.max(0, fl)) : num(Math.max(0, fl), 1)) + ' s';
+    $('#sw-live').textContent = fl === null || (!run && pre !== null && fl < 0) ? '–' : (run ? one(Math.max(0, fl)) : num(Math.max(0, fl), 1)) + ' s';
     if (m) { m.style.display = fl !== null && fl > 0 ? '' : 'none'; m.style.left = Math.max(3, Math.min(97, ((fl || 0) - 10) / 40 * 100)) + '%'; }
     $('#sw-phase').textContent = pre === null ? 'Importierter Shot, der erste Tropfen ist nicht bekannt.' :
       !run && fl !== null && fl < 0 ? 'Der erste Tropfen liegt nach dem Ende des Shots. Prüfe die beiden Zeiten.' :
       run ? (fl < 0 ? 'Noch ' + one(-fl) + ' s bis zum ersten Tropfen.' : fl < T.tMin ? 'Ab ' + T.tMin + ' Sekunden bist du im Zielbereich.' : fl <= T.tMax ? 'Im Zielbereich.' : 'Schon über dem Zielbereich.') :
       t === null ? 'Starte die Uhr zusammen mit der Pumpe.' + (pre ? ' Der erste Tropfen kommt nach etwa ' + num(pre, 1) + ' Sekunden.' : '') : 'Der Shot war ' + verdict(Math.max(0, fl)).word + '.';
+    $('#sw-phase').classList.toggle('fehler', !run && pre !== null && fl !== null && fl < 0);
     $('#sw-btn').textContent = run ? 'Stoppen' : t === null ? 'Uhr starten' : 'Neu messen';
     $('#zeit-hand').style.display = run ? 'none' : '';
   }
