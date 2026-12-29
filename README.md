@@ -123,6 +123,8 @@ Unter **Maschine und Mühle** ist **Varia VS3** mit Schrittweite **0,05** einget
 
 Unter **Einstellungen → Maschine und Mühle** steht bei jeder Maschine **„Erster Tropfen nach“** (Profitec Go: 10 s voreingestellt). Die Stoppuhr zeigt damit erst den Vorlauf mit Countdown, dann die Fließzeit. Gespeichert wird die Gesamtzeit; in der App steht die Zeit ab dem ersten Tropfen.
 
+Seit 29.12.2026 lässt sich der erste Tropfen auch **je Shot** anpassen: im Shot-Fenster unter der Uhr, vorgegeben ist der Wert der Maschine. Der angepasste Wert gilt nur für diesen Shot (Spalte `firstDropS`).
+
 Damit das Feld auch im Sheet landet, einmal den Code in Apps Script ersetzen (Code.gs wie in Schritt 3b neu kopieren und einfügen, speichern) und neu bereitstellen (siehe unten). Danach legt das Script neue Felder künftig selbst als Spalte an.
 
 Wird `Code.gs` später geändert: **Bereitstellen → Bereitstellungen verwalten → ✏️ Bearbeiten → Version: „Neue Version“ → Bereitstellen.** Die URL bleibt gleich.

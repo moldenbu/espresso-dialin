@@ -166,7 +166,9 @@
         if (Math.abs(dg) < 1e-6 || Math.abs(dg) > step * 6) continue;
         if (isNum(a.doseIn) && isNum(b.doseIn) && Math.abs(a.doseIn - b.doseIn) > 0.3) continue;
         var stepsFiner = (smallerIsFiner ? -dg : dg) / step;
-        vals.push((b.timeS - a.timeS) / stepsFiner);
+        // Erster Tropfen je Shot kann abweichen: Fließzeiten vergleichen, wenn er bei beiden bekannt ist
+        var drop = isNum(a.firstDropS) && isNum(b.firstDropS) ? b.firstDropS - a.firstDropS : 0;
+        vals.push((b.timeS - a.timeS - drop) / stepsFiner);
       }
     });
     if (vals.length < 3) return null;

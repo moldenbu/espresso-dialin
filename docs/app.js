@@ -633,8 +633,9 @@
     var manualGrind = sugg && isNum(bean.nextGrind) && bean.nextGrind !== sugg.next.grind;
     if (manualGrind) v.grind = bean.nextGrind;
     st.form = { beanId: bean.id, sessionId: sess ? sess.id : '', balance: null, body: null, sweetness: null, flavors: [], drink: v.drink };
-    // Vorlauf für die Anzeige: beim Bearbeiten der gespeicherte Wert des Shots
-    st.form.pre = ed ? (isNum(ed.firstDropS) ? ed.firstDropS : imported(ed) ? null : firstDrop() || 0) : firstDrop() || 0;
+    // Vorlauf dieses Shots: vorgegeben aus der Maschine, beim Bearbeiten der gespeicherte Wert. preset gilt, wenn das Feld leer ist.
+    st.form.preset = ed && imported(ed) ? null : firstDrop() || 0;
+    st.form.pre = st.form.shown = ed && isNum(ed.firstDropS) ? ed.firstDropS : st.form.preset;
     if (ed) Object.assign(st.form, { editId: ed.id, balance: isNum(ed.balance) ? ed.balance : null, body: isNum(ed.body) ? ed.body : null, sweetness: isNum(ed.sweetness) ? ed.sweetness : null,
       flavors: String(ed.flavors || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean) });
     var bag = (ed && get('Bags', ed.bagId)) || currentBag(bean.id), bags = bagsOf(bean.id), rating = ed && ed.rating ? ed.rating : 0;
@@ -652,9 +653,9 @@
     h += '<section class="karte eng"><label class="bohnenwahl">' + pic(bean) + '<span class="fett">Bohne</span><select name="beanId"' + (ed ? '' : ' data-change="shotBean"') + '>' + beans.map(function (b) { return opt(b.id, b.name, bean.id); }).join('') + '</select>' + ARROW + '</label>' +
       stepper('Mahlgrad', settings.smallerIsFiner ? 'kleiner ist feiner' : 'größer ist feiner', 'grind', v.grind, grindStep(), 1) + stepper('Bohnen', '17 bis 18 g', 'doseIn', v.doseIn, 0.1, 1) + stepper('Espresso', '', 'yieldOut', v.yieldOut, 0.5, 1, ' id="ratio"') +
       (settings.showTemp ? stepper('Temperatur', 'in °C', 'tempC', v.tempC, 0.5, 1) : '') + '</section>';
-    h += '<section class="karte"><div class="reihe"><div class="wachs"><div class="klein">' + (st.form.pre === null ? 'Gesamtzeit' : 'Zeit ab dem ersten Tropfen') + '</div><div class="z gross" id="sw-live">–</div></div><button type="button" id="sw-btn" class="pille" data-action="stopwatch">Uhr starten</button></div>' +
-      (st.form.pre === null ? '' : scale(null, 'sw-mark')) + '<p class="klein" id="sw-phase" style="margin-top:8px" role="status"></p>' +
-      '<div id="zeit-hand" class="trenn" style="margin:12px -6px 0 0;padding-top:4px">' + stepper('Gesamtzeit', 'in s, ab Start der Pumpe', 'timeS', v.timeS, 1, 0) + '</div></section>';
+    h += '<section class="karte"><div class="reihe"><div class="wachs"><div class="klein" id="sw-name"></div><div class="z gross" id="sw-live">–</div></div><button type="button" id="sw-btn" class="pille" data-action="stopwatch">Uhr starten</button></div>' +
+      '<div id="sw-skala">' + scale(null, 'sw-mark') + '</div><p class="klein" id="sw-phase" style="margin-top:8px" role="status"></p>' +
+      '<div id="zeit-hand" class="trenn" style="margin:12px -6px 0 0;padding-top:4px">' + stepper('Erster Tropfen', st.form.preset === null ? 'in s, nicht bekannt' : 'Vorgabe ' + num(st.form.preset, 1) + ' s', 'firstDropS', st.form.pre, 0.5, 1) + stepper('Gesamtzeit', 'in s, ab Start der Pumpe', 'timeS', v.timeS, 1, 0) + '</div></section>';
     h += '<section class="karte"><h3 class="titel" style="margin-bottom:8px">Wie hat er geschmeckt?</h3>' + seg('balance', TASTE, st.form.balance) + '<div class="enden"><span>sauer</span><span>ausgewogen</span><span>bitter</span></div>' +
       '<h3 class="titel" style="margin:16px 0 8px">Deine Note<span id="rating-out" class="z"></span></h3><div class="wahl noten" id="noten" role="group" aria-label="Note">' + NOTES.map(function (n) { return '<button type="button" data-action="note" data-v="' + n[0] + '"><span class="z">' + num(n[0], 1) + '</span><small>' + n[1] + '</small></button>'; }).join('') + '</div></section>';
     h += seg('drink', [['milk', 'Mit Milch<span id="ml">' + (v.milkMl ? ', ' + num(v.milkMl, 0) + ' ml' : '') + '</span>'], ['espresso', 'Pur']], v.drink);
@@ -686,14 +687,17 @@
     var f = $('form[data-submit="saveShot"]'); if (!f) return;
     var t = parseNum(f.timeS.value), pre = st.form.pre, run = !!st.sw, fl = t === null ? null : L.round(t - (pre || 0), 1), T = L.TARGET, m = $('#sw-mark');
     var one = function (x) { return comma(x, 1); };
+    $('#sw-name').textContent = pre === null ? 'Gesamtzeit' : 'Zeit ab dem ersten Tropfen'; $('#sw-skala').style.display = pre === null ? 'none' : '';
     $('#sw-live').textContent = fl === null ? '–' : (run ? one(Math.max(0, fl)) : num(Math.max(0, fl), 1)) + ' s';
     if (m) { m.style.display = fl !== null && fl > 0 ? '' : 'none'; m.style.left = Math.max(3, Math.min(97, ((fl || 0) - 10) / 40 * 100)) + '%'; }
     $('#sw-phase').textContent = pre === null ? 'Importierter Shot, der erste Tropfen ist nicht bekannt.' :
+      !run && fl !== null && fl < 0 ? 'Der erste Tropfen liegt nach dem Ende des Shots. Prüfe die beiden Zeiten.' :
       run ? (fl < 0 ? 'Noch ' + one(-fl) + ' s bis zum ersten Tropfen.' : fl < T.tMin ? 'Ab ' + T.tMin + ' Sekunden bist du im Zielbereich.' : fl <= T.tMax ? 'Im Zielbereich.' : 'Schon über dem Zielbereich.') :
       t === null ? 'Starte die Uhr zusammen mit der Pumpe.' + (pre ? ' Der erste Tropfen kommt nach etwa ' + num(pre, 1) + ' Sekunden.' : '') : 'Der Shot war ' + verdict(Math.max(0, fl)).word + '.';
     $('#sw-btn').textContent = run ? 'Stoppen' : t === null ? 'Uhr starten' : 'Neu messen';
     $('#zeit-hand').style.display = run ? 'none' : '';
   }
+  function setDrop() { var v = parseNum($('form[data-submit="saveShot"]').firstDropS.value); st.form.pre = v === null ? st.form.preset : Math.max(0, v); showTime(); }
   function toggleStopwatch() {
     if (st.sw) return stopStopwatch();
     var t0 = performance.now(), f = $('form[data-submit="saveShot"]');
@@ -755,13 +759,13 @@
     },
     step: function (d) {
       var f = $('form[data-submit="saveShot"]'); var el = f[d.f];
-      var cur = parseNum(el.value); if (cur === null) cur = d.f === 'timeS' ? L.TARGET.tMin + (st.form.pre || 0) - Number(d.d) : 0;
+      var cur = parseNum(el.value); if (cur === null) cur = d.f === 'timeS' ? L.TARGET.tMin + (st.form.pre || 0) - Number(d.d) : d.f === 'firstDropS' ? (firstDrop() || 0) - Number(d.d) : 0;
       var nv = Math.max(0, cur + Number(d.d));
       if (d.f === 'doseIn') nv = Math.min(18, Math.max(17, nv));
       if (d.f === 'rating') nv = Math.min(10, nv);
       var dec = Math.max(Number(d.p), (String(L.round(nv, 2)).split('.')[1] || '').length);
       el.value = comma(nv, dec);
-      st.dirty = true; updateRatio(); if (d.f === 'timeS') showTime();
+      st.dirty = true; updateRatio(); if (d.f === 'timeS') showTime(); if (d.f === 'firstDropS') setDrop();
     },
     stopwatch: toggleStopwatch,
     note: function (d) { var el = $('form[data-submit="saveShot"]').rating; el.value = parseNum(el.value) === Number(d.v) ? '0,0' : comma(Number(d.v), 1); st.dirty = true; updateRatio(); },
@@ -844,7 +848,7 @@
       download('espresso-dialin-' + today() + '.json', JSON.stringify({ format: 'espresso-dialin', version: 1, exportedAt: new Date().toISOString(), tables: db }, null, 1), 'application/json');
     },
     exportCsv: function () {
-      var cols = ['createdAt', 'bean', 'roaster', 'doseIn', 'grind', 'timeS', 'yieldOut', 'ratio', 'tempC', 'drink', 'milkMl', 'rating', 'balance', 'body', 'sweetness', 'flavors', 'notes'];
+      var cols = ['createdAt', 'bean', 'roaster', 'doseIn', 'grind', 'firstDropS', 'timeS', 'yieldOut', 'ratio', 'tempC', 'drink', 'milkMl', 'rating', 'balance', 'body', 'sweetness', 'flavors', 'notes'];
       var lines = [cols.join(';')];
       all('Shots').sort(function (a, b) { return a.createdAt < b.createdAt ? -1 : 1; }).forEach(function (s) {
         var b = get('Beans', s.beanId) || {}; var r = L.ratioOf(s);
@@ -909,7 +913,7 @@
     var bag = get('Bags', bagId);
     var rating = parseNum(f.rating.value);
     var shot = {
-      id: uid('shot'), beanId: beanId, bagId: bagId, sessionId: st.form.sessionId, grinderId: settings.grinderId || '', machineId: (machine() || {}).id || '', firstDropS: firstDrop(),
+      id: uid('shot'), beanId: beanId, bagId: bagId, sessionId: st.form.sessionId, grinderId: settings.grinderId || '', machineId: (machine() || {}).id || '', firstDropS: st.form.pre || (firstDrop() === null ? null : 0),
       createdAt: new Date().toISOString(), doseIn: parseNum(f.doseIn.value), grind: parseNum(f.grind.value),
       timeS: parseNum(f.timeS.value), yieldOut: parseNum(f.yieldOut.value),
       tempC: settings.showTemp && f.tempC ? parseNum(f.tempC.value) : null,
@@ -921,7 +925,7 @@
     if (st.form.editId) {
       var old = get('Shots', st.form.editId);
       var dt = f.createdAt && f.createdAt.value ? new Date(f.createdAt.value) : null;
-      Object.assign(shot, { id: old.id, createdAt: dt && !isNaN(dt) ? dt.toISOString() : old.createdAt, grinderId: old.grinderId, machineId: old.machineId, firstDropS: old.firstDropS,
+      Object.assign(shot, { id: old.id, createdAt: dt && !isNaN(dt) ? dt.toISOString() : old.createdAt, grinderId: old.grinderId, machineId: old.machineId, firstDropS: st.form.pre === st.form.shown ? old.firstDropS : st.form.pre,
         source: old.source, roastAgeDays: bag ? daysSince(bag.roastDate) : old.roastAgeDays, sessionId: old.sessionId });
       if (!settings.showTemp) shot.tempC = old.tempC;
       put('Shots', shot);
@@ -981,7 +985,7 @@
     var k = e.target.getAttribute('data-input'); if (!k) return;
     if (k === 'listQuery') { st.listQuery = e.target.value; $('#beanlist').innerHTML = beanRows(); return; }
     if (k === 'picLink') { st.picLink = e.target.value; return; }
-    updateRatio(); if (k === 'timeS') showTime();
+    updateRatio(); if (k === 'timeS') showTime(); if (k === 'firstDropS') setDrop();
   });
   document.addEventListener('input', function (e) { if (e.target.closest('#form')) st.dirty = true; });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && document.documentElement.classList.contains('offen')) actions.closeOutside(); });
