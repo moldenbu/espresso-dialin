@@ -169,3 +169,17 @@ Einmalig einrichten (Rechner, etwa 5 Minuten):
 6. Im Editor **`testSearch`** ausführen. Im Protokoll steht **„Suche lässt sich starten.“**
 
 Der Token gehört nur in die Script-Eigenschaften, nie in den Code oder in dieses öffentliche Repository.
+
+## Vorschläge für neue Sorten (29.12.2026)
+
+Geht dein Kaffee zur Neige (etwa 100 g Rest), sucht das Script nachts zwischen 5 und 6 Uhr bis zu drei neue Espressosorten aus **einem** Shop heraus, passend zu deinen Noten. Sie stehen dann auf Start unter der Hauptbohne, höchstens alle zwei Wochen neu. Alle Vorschläge bleiben in der Liste (Tab **Bohnen → „Vorschläge für neue Sorten“**), dort startest du mit **„Neue Sorten suchen“** auch selbst eine Suche. **„Übernehmen“** legt die Sorte mit den Angaben der Rösterei samt Packung an, danach kannst du gleich einen Shot erfassen. Das läuft ohne Claude.
+
+Gelesen werden Kaffeehaus Lübeck, Kaffeemacher, Hanseatic Coffee Roasters und Alrighty. Weggelassen werden Zitrus und Blumiges, mehr als 50 % Robusta, entkoffeinierte und gemahlene Sorten, Packungen über 500 g und alles über 16 € je 250 g. Die Liste der Shops steht in `backend/Code.gs` unter `TIP_SHOPS`.
+
+Einmalig einrichten (Rechner, etwa 5 Minuten):
+
+1. Sheet „Espresso DB“ öffnen → **Erweiterungen → Apps Script**.
+2. Den alten Code komplett löschen, den neuen aus [`backend/Code.gs`](https://github.com/moldenbu/espresso-dialin/blob/main/backend/Code.gs) einfügen, speichern.
+3. Oben im Auswahlfeld **`setup`** wählen → **„Ausführen“**, Berechtigungen bestätigen, falls Google fragt.
+4. **Bereitstellen → Bereitstellungen verwalten → ✏️ Bearbeiten → Version: „Neue Version“ → Bereitstellen.** Die URL und der Token bleiben gleich.
+5. App auf dem iPhone öffnen, **Bohnen → „Vorschläge für neue Sorten“ → „Neue Sorten suchen“**.

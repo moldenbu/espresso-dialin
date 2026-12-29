@@ -102,11 +102,11 @@
       .then(function (j) { if (!j.ok) throw new Error(j.error || 'Fehler'); return j; });
   }
   function can(what) { return configured() && !!(settings.features && settings.features[what]); }
-  function picList() { return all('Beans').map(function (b) { return { beanId: b.id, key: b.imageUrl || '' }; }); }
+  function picList() { return all('Beans').map(function (b) { return { beanId: b.id, key: b.imageUrl || '' }; }).concat(all('Vorschlaege').map(function (t) { return { beanId: t.id, key: t.imageUrl || '' }; })); }
   function loadPics() { if (can('images')) { B.upload(); B.ensure(picList()); } }
   /* Nur die Bildfelder tauschen, damit unter dem Finger nichts springt */
   function refreshPics(beanId) {
-    document.querySelectorAll('[data-bild]').forEach(function (el) { var b = get('Beans', el.dataset.bild); if (b && (!beanId || b.id === beanId)) el.outerHTML = pic(b, el.dataset.art); });
+    document.querySelectorAll('[data-bild]').forEach(function (el) { var b = get('Beans', el.dataset.bild) || get('Vorschlaege', el.dataset.bild); if (b && (!beanId || b.id === beanId)) el.outerHTML = pic(b, el.dataset.art); });
     var c = $('#bohnenbild'), o = st.route && st.route.name === 'bean' ? get('Beans', st.route.id) : null;
     if (c && o && (!beanId || o.id === beanId) && !typing()) c.innerHTML = picCard(o);
   }
@@ -158,7 +158,7 @@
         saveDb();
         settings.lastSync = Date.now(); settings.features = j.features || {}; saveSettings();
         saveSearch(j.search); loadPics();
-        if (can('images')) B.prune(db.Beans.map(function (b) { return { beanId: b.id, key: b.imageUrl || '' }; }).concat(st.picUndo ? [{ beanId: st.picUndo.id, key: st.picUndo.old }] : []));
+        if (can('images')) B.prune(db.Beans.concat(db.Vorschlaege).map(function (b) { return { beanId: b.id, key: b.imageUrl || '' }; }).concat(st.picUndo ? [{ beanId: st.picUndo.id, key: st.picUndo.old }] : []));
         st.syncing = false;
         if (outbox.length) { setStatus('pending'); if (res.requeue.length && !st.requeued) { st.requeued = true; return syncNow(); } }
         else setStatus('ok');
@@ -187,6 +187,8 @@
     (parts[1] || '').split('&').forEach(function (kv) { if (kv) { var p = kv.split('='); q[p[0]] = decodeURIComponent(p[1] || ''); } });
     if (path[0] === 'bean' && path[2] === 'edit') return { name: 'beanEdit', id: path[1], q: q };
     if (path[0] === 'bean' && path[1]) return { name: 'bean', id: path[1], q: q };
+    if (path[0] === 'tips') return { name: 'tips', q: q };
+    if (path[0] === 'tip' && path[1]) return { name: 'tip', id: path[1], q: q };
     if (path[0] === 'new-bean') return { name: 'beanNew', q: q };
     if (path[0] === 'shot' || path[0] === 'brew') return { name: 'shot', q: q };
     if (path[0] === 'session' && path[1]) { var s = get('Sessions', path[1]); if (s) return { name: 'bean', id: s.beanId, q: q }; }
@@ -226,22 +228,26 @@
       root.classList.remove('offen'); $('#blatt').innerHTML = ''; st.from = null; st.picUndo = null;
       renderBase(r); showMsg(); return;
     }
-    var bean = null, shot = null;
+    var bean = null, shot = null, tip = null;
+    if (r.name === 'tip') { tip = get('Vorschlaege', r.id); if (!tip) return go('#/tips'); }
     if (r.name === 'bean' || r.name === 'beanEdit') { bean = get('Beans', r.id); if (!bean) return go('#/beans'); }
     if (r.name === 'shot' && r.q.edit) { shot = get('Shots', r.q.edit); if (!shot) return go('#/shots'); }
     renderBase(st.base || { name: r.name === 'shot' ? 'home' : 'list', q: {} });
     // Schließen führt dorthin zurück, wo das Fenster aufging
-    if (r.name === 'shot' && !(prev && prev.name === 'shot')) st.from = prev && prev.name === 'bean' ? '#/bean/' + prev.id : null;
-    var el = $('#blatt'), same = prev && prev.name === r.name && prev.id === r.id && el.innerHTML && r.name === 'bean';
+    if (r.name === 'shot' && !(prev && prev.name === 'shot')) st.from = prev && prev.name === 'bean' ? '#/bean/' + prev.id : prev && /^tips?$/.test(prev.name) ? '#/tips' : null;
+    if (r.name === 'tip' && !(prev && prev.name === 'tip')) st.tipFrom = prev && prev.name === 'tips' ? '#/tips' : null;
+    var el = $('#blatt'), same = prev && prev.name === r.name && prev.id === r.id && el.innerHTML && /^(bean|tips?)$/.test(r.name);
+    if (prev && prev.name === 'tips' && el.innerHTML) st.tipsY = $('.inhalt', el).scrollTop;
     var y = same ? $('.inhalt', el).scrollTop : 0, open = same ? openDetails(el) : [];
     if (!same) { st.sel = null; st.picOpen = false; st.picUndo = null; st.picLink = ''; st.picMsg = null; }
-    var v = r.name === 'bean' ? viewBean(bean) : r.name === 'shot' ? viewShot(r.q, shot) : viewBeanForm(bean);
-    st.back = r.name === 'beanEdit' ? '#/bean/' + bean.id : r.name === 'shot' && st.from ? st.from : st.base.hash;
+    var v = r.name === 'bean' ? viewBean(bean) : r.name === 'shot' ? viewShot(r.q, shot) : r.name === 'tips' ? viewTips() : tip ? viewTip(tip) : viewBeanForm(bean);
+    st.back = r.name === 'beanEdit' ? '#/bean/' + bean.id : r.name === 'shot' && st.from ? st.from : tip && st.tipFrom ? st.tipFrom : st.base.hash;
     el.innerHTML = '<div class="griff"></div><div class="bkopf"><div class="wachs"><h2 id="blatt-titel" class="z">' + esc(v.title) + '</h2>' + (v.sub ? '<div class="klein">' + esc(v.sub) + '</div>' : '') + '</div>' +
       '<button class="rund" data-action="close" aria-label="Schließen">' + icon('M5 5l14 14M19 5L5 19') + '</button></div>' +
       '<div class="inhalt">' + v.body + '</div><div class="fuss"><div id="blatt-msg" class="meldung" role="status"></div>' + (v.foot || '') + '</div>';
     root.classList.add('offen');
     if (same) { restoreDetails(el, open); $('.inhalt', el).scrollTop = y; } else el.focus({ preventScroll: true });
+    if (r.name === 'tips' && prev && prev.name === 'tip') $('.inhalt', el).scrollTop = st.tipsY || 0;
     if (r.name === 'shot') { updateRatio(); showTime(); }
     st.dirty = false;
     showMsg();
@@ -376,6 +382,7 @@
     if (!all('Beans').length) return '<section class="karte"><p class="z aussage">Noch keine Bohnen</p><p style="margin:6px 0 12px">Lege deine erste Bohne an oder hole deine Daten aus einem Backup.</p><button class="pille breit" data-action="nav" data-to="#/new-bean">Bohne anlegen</button><button class="link voll" data-action="nav" data-to="#/settings">Daten importieren ›</button></section>';
     var main = mainBeans(), h = main.map(mainCard).join('');
     if (!main.length) h += '<section class="karte"><p class="z aussage">Noch keine Hauptbohne</p><p style="margin-top:6px">Öffne eine Bohne und wähle dort „Hauptbohne“.</p><button class="link" data-action="nav" data-to="#/beans">Bohne auswählen ›</button></section>';
+    h += tipsCard();
     var recent = withUndo('Shots', all('Shots').filter(function (x) { return x.source !== 'import'; })).sort(byNew).slice(0, 3);
     h += head('Letzte Shots', '<button class="link" data-action="nav" data-to="#/shots">Alle Shots ›</button>');
     h += '<section class="karte liste">' + (recent.map(function (s) { return shotLine(s, 'home'); }).join('') || '<p class="leer">Noch keine Shots.</p>') + '</section>';
@@ -409,6 +416,7 @@
       '<div class="wahl" role="group" aria-label="Reihenfolge">' + [['rating', 'Beste'], ['recent', 'Zuletzt'], ['name', 'A bis Z']].map(function (o) { return '<button data-action="listSort" data-v="' + o[0] + '" aria-pressed="' + (sort === o[0]) + '"' + (sort === o[0] ? ' class="on"' : '') + '>' + o[1] + '</button>'; }).join('') + '</div>' +
       '<section class="karte liste" id="beanlist">' + beanRows() + '</section>' +
       '<button class="pille breit" data-action="nav" data-to="#/new-bean">Bohne anlegen</button>' +
+      (can('tips') || all('Vorschlaege').length ? '<button class="link" data-action="nav" data-to="#/tips">Vorschläge für neue Sorten ›</button>' : '') +
       (n ? '<button class="link" data-action="toggleArchived">' + (st.showArchived ? 'Aktuelle Bohnen ansehen ›' : 'Archiv ansehen, ' + count(n, 'Bohne', 'Bohnen') + ' ›') + '</button>' : '');
   }
   function beanRows() {
@@ -427,6 +435,57 @@
       return '<button class="zeile" data-action="nav" data-to="#/bean/' + esc(b.id) + '">' + pic(b) + '<span class="wachs"><span class="block fett zweizeilig">' + esc(b.name) + '</span><span class="block klein kurz">' + esc(sub) + '</span></span>' +
         '<span class="wert"><span class="z">' + num(s && s.rating, 1) + '</span><span class="klein">Mahlgrad ' + gr(g) + '</span></span>' + ARROW + '</button>';
     }).join('');
+  }
+
+  /* ---------------- Vorschläge für neue Sorten ---------------- */
+  /* Das Google-Script legt eine Runde aus einem Shop an, wenn der Kaffee knapp wird. Hier wird sie nur gezeigt. */
+  var LOW_G = 100; // wie TIP_LOW_G in backend/Code.gs
+  function euro(v) { return isNum(v) ? fixed(v, 2) + ' €' : '–'; }
+  function lastRound() { return db.Vorschlaege.reduce(function (m, t) { return t.round > m ? t.round : m; }, ''); }
+  function adopted(t) { return t.status === 'uebernommen' ? get('Beans', t.beanId) : null; }
+  function byTip(a, b) { return a.round !== b.round ? (a.round < b.round ? 1 : -1) : a.id < b.id ? -1 : 1; }
+  function tipRow(t, sub) {
+    return '<button class="zeile" style="min-height:64px" data-action="nav" data-to="#/tip/' + esc(t.id) + '">' + pic(t) + '<span class="wachs"><span class="block fett zweizeilig">' + esc(t.name) + '</span><span class="block klein">' + esc(sub) + '</span></span>' +
+      '<span class="wert"><span class="z">' + euro(t.priceEur) + '</span>' + (isNum(t.weightG) ? '<span class="klein">' + num(t.weightG, 0) + ' g</span>' : '') + '</span>' + ARROW + '</button>';
+  }
+  function tipsCard() {
+    var round = lastRound(), list = all('Vorschlaege').filter(function (t) { return t.round === round && !adopted(t); }).sort(byTip), left = L.stock(db, Date.now());
+    if (!list.length || !left || left.grams > LOW_G) return '';
+    return '<section class="karte" style="padding-bottom:0"><h2 class="z aussage">' + (left.shots ? 'Noch etwa ' + count(left.shots, 'Shot', 'Shots') + ' übrig' : 'Dein Kaffee ist wohl leer') + '</h2>' +
+      '<p class="klein" style="margin:4px 0 8px">Das könnte dir schmecken. Shop: ' + esc(list[0].shop) + '</p><div class="liste">' +
+      list.map(function (t) { return tipRow(t, t.roasterNotes); }).join('') + '<button class="link voll" data-action="nav" data-to="#/tips">Alle Vorschläge ›</button></div></section>';
+  }
+  function tipTaken(b) {
+    return '<div class="reihe" style="flex-wrap:wrap;gap:4px 12px;min-height:44px"><span class="urteil gut">In deinen Bohnen</span><span class="wachs"></span>' +
+      (shotsOf(b.id).length ? '' : '<button class="link" data-action="tipUndo" data-id="' + esc(b.id) + '">Rückgängig</button>') + '</div>';
+  }
+  function viewTips() {
+    var round = lastRound(), run = st.tipRun, item = function (t) {
+      if (t.deleted) return undoRow(t.name + ' entfernt');
+      var b = adopted(t);
+      return '<div style="padding:12px 0">' + tipRow(t, (t.round === round ? '' : t.shop + ', ') + t.roasterNotes) + (b ? tipTaken(b) + '<button class="pille breit" data-action="nav" data-to="#/shot?bean=' + esc(b.id) + '" aria-label="Shot mit ' + esc(b.name) + ' erfassen">Shot erfassen</button>' :
+        '<button class="pille breit" style="margin-top:4px" data-action="tipAdopt" data-id="' + esc(t.id) + '" aria-label="' + esc(t.name) + ' übernehmen">Übernehmen</button>') + '</div>';
+    };
+    var rows = withUndo('Vorschlaege', all('Vorschlaege')).sort(byTip), neu = rows.filter(function (t) { return t.round === round; }), alt = rows.filter(function (t) { return t.round !== round; }), h = '';
+    if (run && run.at) h += '<section class="karte" role="status"><h3 class="titel">Die Shops werden durchsucht</h3><p class="klein" style="margin-top:4px">Seit ' + clock(run.at) + ' Uhr, das dauert meist unter einer Minute. Neue Sorten erscheinen hier.</p></section>';
+    else if (run) h += '<section class="karte" role="status"><h3 class="titel">' + esc(run.title) + '</h3><p class="klein" style="margin-top:4px">' + esc(run.text) + '</p></section>';
+    if (neu.length) h += head('Neu, Shop: ' + neu[0].shop) + '<section class="karte liste">' + neu.map(item).join('') + '</section>';
+    if (alt.length) h += head('Frühere Vorschläge') + '<section class="karte liste">' + alt.map(item).join('') + '</section>';
+    if (!rows.length && !run) h += '<section class="karte"><p>Noch keine Vorschläge. Sie kommen von selbst, sobald dein Kaffee zur Neige geht.</p></section>';
+    return { title: 'Vorschläge', sub: rows.length ? 'Bleiben hier, bis du sie entfernst' : '', body: h,
+      foot: can('tips') ? '<button class="pille breit" data-action="tipSearch"' + (run && run.at ? ' disabled' : '') + '>Neue Sorten suchen</button>' : '' };
+  }
+  function viewTip(t) {
+    var b = adopted(t), proc = PROCESSES.filter(function (p) { return p[0] && p[0] === t.process; })[0];
+    var info = [['Geschmack', t.roasterNotes], ['Mischung', t.composition], ['Röstgrad', ROAST[t.roastLevel]], ['Aufbereitung', proc && proc[1]], ['Herkunft', t.origin]].filter(function (i) { return i[1]; });
+    var h = '<section class="karte"><div class="reihe kopfbild">' + pic(t, 'l') + '<div class="neben"><div class="z" style="font-size:1.625rem">' + euro(t.priceEur) + '</div><div class="klein">' + (isNum(t.weightG) ? num(t.weightG, 0) + ' g, ' : '') + 'ganze Bohne</div>' +
+      (isNum(t.shipEur) ? '<div class="klein">Versand ' + euro(t.shipEur) + (isNum(t.freeFromEur) ? ', ab ' + num(t.freeFromEur, 0) + ' € frei' : '') + '</div>' : '') +
+      (/^https:\/\//.test(t.infoSource) ? '<a class="link" style="display:inline-flex;align-items:center;text-decoration:none" href="' + esc(t.infoSource) + '" target="_blank" rel="noopener noreferrer">Im Shop ansehen ›</a>' : '') + '</div></div></section>' +
+      '<section class="karte"><h3 class="titel">Warum diese Sorte?</h3><p style="margin-top:4px">' + esc(t.reason) + '</p></section>' +
+      '<section class="karte"><h3 class="titel" style="margin-bottom:4px">Angaben der Rösterei</h3>' + info.map(function (i) { return '<div class="paar"><span>' + i[0] + '</span><span>' + esc(i[1]) + '</span></div>'; }).join('') + '<p class="klein" style="margin-top:6px">Preis und Angaben ' + ('vom ' + dayText(t.createdAt)).replace('vom Heute', 'von heute').replace('vom Gestern', 'von gestern') + '</p></section>' +
+      (b ? '<section class="karte">' + tipTaken(b) + '</section>' : '<button class="link voll" style="text-align:center" data-action="tipRemove" data-id="' + esc(t.id) + '">Nicht mein Fall, entfernen</button>');
+    return { title: t.name, sub: t.roaster === t.shop ? t.shop : t.roaster + ', ' + t.shop, body: h,
+      foot: b ? '<button class="pille voll breit" data-action="nav" data-to="#/shot?bean=' + esc(b.id) + '">Shot erfassen</button>' : '<button class="pille voll breit" data-action="tipAdopt" data-id="' + esc(t.id) + '">In meine Bohnen übernehmen</button>' };
   }
 
   /* ---------------- Fenster: Bohne ---------------- */
@@ -901,6 +960,34 @@
     search: function (d, el) {
       el.disabled = true; el.textContent = 'Suche wird gestartet';
       api({ action: 'search', beanId: d.id }).then(function (j) { saveSearch(j.search); render(); }, function (e) { render(); toast(e.offline ? 'Keine Verbindung. Versuch es noch einmal, sobald du Netz hast.' : 'Die Suche ist nicht gestartet: ' + e.message + '.', true); });
+    }
+  });
+  Object.assign(actions, {
+    /* Sorte mit den Angaben der Rösterei anlegen, dazu die Packung mit Gewicht und Preis */
+    tipAdopt: function (d) {
+      var t = get('Vorschlaege', d.id); if (!t || adopted(t)) return;
+      var now = new Date().toISOString(), id = uid('bean');
+      put('Beans', { id: id, name: t.name, roaster: t.roaster, origin: t.origin, process: t.process, roastLevel: t.roastLevel, composition: t.composition, roasterNotes: t.roasterNotes, roasterRecipe: '', infoSource: t.infoSource, imageUrl: t.imageUrl,
+        notes: '', isDailyDriver: false, inUse: false, decaf: false, archived: false, referenceShotId: '', nextGrind: null, createdAt: now }, { noSync: true });
+      put('Bags', { id: uid('bag'), beanId: id, roastDate: '', openedDate: '', weightG: t.weightG, priceEur: t.priceEur, status: 'offen', notes: '', createdAt: now }, { noSync: true });
+      put('Vorschlaege', { id: t.id, status: 'uebernommen', beanId: id });
+      loadPics(); render();
+    },
+    tipUndo: function (d) {
+      if (shotsOf(d.id).length) return render();
+      all('Vorschlaege').forEach(function (t) { if (t.beanId === d.id) put('Vorschlaege', { id: t.id, status: 'neu', beanId: '' }); });
+      bagsOf(d.id).forEach(function (g) { remove('Bags', g.id); });
+      remove('Beans', d.id); render();
+    },
+    tipRemove: function (d) { remove('Vorschlaege', d.id); offerUndo({ table: 'Vorschlaege', id: d.id }); go('#/tips'); },
+    tipSearch: function () {
+      if (st.tipRun && st.tipRun.at) return;
+      st.tipRun = { at: Date.now() }; render();
+      var end = function (title, text) { st.tipRun = title ? { title: title, text: text } : null; if (st.route.name === 'tips') render(); };
+      api({ action: 'suggest' }).then(function (j) {
+        if (!j.added) return end('Gerade nichts Neues gefunden', 'Alles Passende hast du schon oder es stand schon in dieser Liste.');
+        return syncNow().then(function () { end(); });
+      }).catch(function (e) { end('Die Suche hat nicht geklappt', e.offline ? 'Keine Verbindung. Versuch es noch einmal, sobald du Netz hast.' : 'Versuch es später noch einmal. Deine bisherigen Vorschläge bleiben.'); });
     }
   });
   function picFile(input) {

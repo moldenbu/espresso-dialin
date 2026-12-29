@@ -3,11 +3,11 @@
 (function (root) {
   'use strict';
 
-  var TABLES = ['Equipment', 'Beans', 'Bags', 'Sessions', 'Shots'];
+  var TABLES = ['Equipment', 'Beans', 'Bags', 'Sessions', 'Shots', 'Vorschlaege'];
   var NUMERIC = ['grindStep', 'roastLevel', 'weightG', 'priceEur', 'doseIn', 'grind', 'timeS',
     'yieldOut', 'tempC', 'milkMl', 'rating', 'balance', 'body', 'sweetness', 'roastAgeDays',
-    'updatedAt', 'nextGrind', 'nextDoseIn', 'nextYieldOut', 'firstDropS'];
-  var BOOL = ['active', 'decaf', 'isDailyDriver', 'archived', 'inUse', 'deleted'];
+    'updatedAt', 'nextGrind', 'nextDoseIn', 'nextYieldOut', 'firstDropS', 'shipEur', 'freeFromEur'];
+  var BOOL = ['active', 'decaf', 'isDailyDriver', 'archived', 'inUse', 'experiment', 'deleted'];
 
   // Zielkorridor für die Bezugszeit
   var TARGET = { tMin: 25, tMax: 32, tMid: 28.5 };
@@ -86,6 +86,31 @@
       out[t] = Object.keys(map).map(function (id) { return map[id]; });
     });
     return { db: out, requeue: requeue };
+  }
+
+  /**
+   * Geschätzter Rest der Packungen, die gerade in Gebrauch sind: Gramm und Shots.
+   * null, wenn keine offene Packung in Gebrauch ist. Gleich gerechnet wie tipStock_ in backend/Code.gs.
+   */
+  function stock(db, now) {
+    var live = {}, day = 86400000, grams = 0, found = false;
+    db.Beans.forEach(function (b) { if (!b.deleted && !b.archived) live[b.id] = true; });
+    var shots = db.Shots.filter(function (s) { return !s.deleted; });
+    db.Bags.forEach(function (g) {
+      if (g.deleted || g.status === 'leer' || !live[g.beanId]) return;
+      var used = 0, last = 0, made = new Date(g.createdAt).getTime() || 0;
+      shots.forEach(function (s) {
+        var t = new Date(s.createdAt).getTime() || 0;
+        if (s.beanId !== g.beanId || (s.bagId ? s.bagId !== g.id : t < made)) return;
+        used += s.doseIn || 0; last = Math.max(last, t);
+      });
+      if (last ? now - last > 14 * day : now - made > 30 * day) return;
+      found = true; grams += Math.max(0, (g.weightG || 250) - used);
+    });
+    if (!found) return null;
+    var doses = shots.filter(function (s) { return s.doseIn > 0; }).sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; })
+      .slice(0, 10).map(function (s) { return s.doseIn; }).sort(function (a, b) { return a - b; });
+    return { grams: Math.round(grams), shots: Math.floor(grams / (doses.length ? doses[Math.floor(doses.length / 2)] : 18)) };
   }
 
   /* ---------------- Migration aus der alten App ---------------- */
@@ -328,7 +353,7 @@
   }
 
   var api = {
-    TABLES: TABLES, TARGET: TARGET, normalizeRow: normalizeRow, mergeServer: mergeServer,
+    TABLES: TABLES, TARGET: TARGET, normalizeRow: normalizeRow, mergeServer: mergeServer, stock: stock,
     legacyToRows: legacyToRows, secondsPerStep: secondsPerStep, suggestNext: suggestNext,
     startRecipe: startRecipe, median: median, round: round, ratioOf: ratioOf
   };
