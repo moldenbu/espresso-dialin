@@ -141,16 +141,29 @@ Einmalig einrichten (Rechner, etwa 5 Minuten):
 
 **Wiederherstellen:** Backup in Drive öffnen und die betroffenen Zeilen ins Sheet „Espresso DB“ kopieren. Dabei in der Spalte `updatedAt` einen höheren Wert als bisher eintragen, sonst überschreibt die App die Zeilen wieder.
 
-## Wöchentliche Prüfung auf neue Sorten (29.12.2026)
+## Bilder und Suche nach neuen Sorten (29.12.2026)
 
-Das Script prüft jeden Sonntag zwischen 18 und 19 Uhr, ob neue Sorten ohne Infoquelle im Sheet stehen. Nur dann kommt eine E-Mail an dich, jede Sorte wird einmal gemeldet. Die Prüfung läuft bei Google und verbraucht keine Claude-Usage. Auf die E-Mail hin schreibst du Claude im Projekt „Neue Sorten ergänzen“.
+**Bilder:** Die App zeigt zu jeder Sorte die Packung. Das Script holt jedes Bild einmal und legt es privat in deinem Drive-Ordner **„Espresso Bilder“** ab, danach liegt es auf dem iPhone und ist auch ohne Netz da. In der Bohne unter **„Bild ändern“** nimmst du ein eigenes Foto oder fügst den Link zur Produktseite ein.
 
-Einmalig einrichten (Rechner, etwa 3 Minuten):
+**Suche:** Legst du eine neue Bohne an, startet das Script einmal eine kleine Claude-Aufgabe mit Haiku. Sie sucht Röster, Herkunft, Geschmack und Bild. Gefüllt werden nur leere Felder, deine Angaben bleiben stehen. Ohne neue Bohne läuft nichts.
+
+### Teil 1: Script aktualisieren (Rechner, etwa 5 Minuten), danach kommen die Bilder
 
 1. Sheet „Espresso DB“ öffnen → **Erweiterungen → Apps Script**.
 2. Den alten Code komplett löschen, den neuen aus [`backend/Code.gs`](https://github.com/moldenbu/espresso-dialin/blob/main/backend/Code.gs) einfügen, speichern.
-3. Oben im Auswahlfeld **`setupBeanCheck`** wählen → **„Ausführen“** → Berechtigungen bestätigen (alle Häkchen setzen, neu ist das Senden von E-Mails). Im Protokoll steht danach **„Wöchentliche Prüfung ist eingerichtet.“**
+3. **Sofort** oben im Auswahlfeld **`setup`** wählen → **„Ausführen“** → Berechtigungen bestätigen (alle Häkchen, neu ist „Verbindung zu einem externen Dienst“). Ohne die Bestätigung kann das nächtliche Backup scheitern.
+4. **Bereitstellen → Bereitstellungen verwalten → ✏️ Bearbeiten → Version: „Neue Version“ → Bereitstellen.** Die URL und der Token bleiben gleich.
+5. App auf dem iPhone öffnen. Die Bilder kommen nach und nach, etwa eine Minute lang.
 
-Schritt 3 gleich nach dem Einfügen machen: Bis zur Bestätigung kann auch das nächtliche Backup an der neuen Berechtigung scheitern. Neu bereitstellen ist nicht nötig, in der App ändert sich nichts.
+### Teil 2: Suchaufgabe anlegen (Rechner, etwa 5 Minuten)
 
-Anderer Zeitpunkt: oben im Code `BEAN_CHECK_DAY` und `BEAN_CHECK_HOUR` ändern, speichern und `setupBeanCheck` erneut ausführen.
+1. [claude.ai/code/routines](https://claude.ai/code/routines) öffnen und eine neue Routine anlegen, Name zum Beispiel „Neue Kaffeesorte nachschlagen“.
+2. Als Anweisung den Text aus [`backend/SUCHAUFGABE.md`](https://github.com/moldenbu/espresso-dialin/blob/main/backend/SUCHAUFGABE.md) einfügen. `DEINE_SHEET_ID` durch die Kennung deines Sheets ersetzen: Sie steht in der Adresse des Sheets zwischen `/d/` und `/edit`.
+3. Modell: **Haiku**. Connectors: nur **Google Sheets** behalten. Kein Repository nötig.
+4. Als Auslöser **API** wählen, speichern und den Token erzeugen. Er wird nur einmal angezeigt.
+5. In Apps Script links **Projekteinstellungen** (Zahnrad) → **Script-Eigenschaften** → zwei Eigenschaften hinzufügen und speichern:
+   - `SUCHE_URL`: die Adresse der Routine, endet auf `/fire`
+   - `SUCHE_TOKEN`: der Token, beginnt mit `sk-ant-`
+6. Im Editor **`testSearch`** ausführen. Im Protokoll steht **„Suche lässt sich starten.“**
+
+Der Token gehört nur in die Script-Eigenschaften, nie in den Code oder in dieses öffentliche Repository.

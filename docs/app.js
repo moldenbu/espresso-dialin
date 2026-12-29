@@ -2,8 +2,8 @@
 (function () {
   'use strict';
 
-  var K = { db: 'edi1_db', out: 'edi1_outbox', set: 'edi1_settings' };
-  var L = window.Logic;
+  var K = { db: 'edi1_db', out: 'edi1_outbox', set: 'edi1_settings', such: 'edi1_suche' };
+  var L = window.Logic, B = window.Bilder;
   var FLAVORS = ['Schokolade', 'Nuss', 'Karamell', 'Rote Früchte', 'Steinobst', 'Zitrus', 'Floral', 'Würzig', 'Erdig', 'Rauchig', 'Gummiartig/Fehler'];
   var PROCESSES = [['', '–'], ['washed', 'Gewaschen'], ['natural', 'Natural'], ['honey', 'Honey'], ['anaerob', 'Anaerob'], ['mix', 'Gemischt']];
   var ROAST = ['', 'Hell', 'Hell-Mittel', 'Mittel', 'Mittel-Dunkel', 'Dunkel'];
@@ -94,6 +94,39 @@
   function shotsById() { var m = {}; db.Shots.forEach(function (s) { m[s.id] = s; }); return m; }
   function sps() { var g = grinder(); return g ? L.secondsPerStep(db.Shots, g.id, grindStep(), settings.smallerIsFiner) : null; }
 
+  /* ---------------- Bilder und Suche ---------------- */
+  function api(body) {
+    return fetch(settings.apiUrl, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ token: settings.token }, body)) })
+      .catch(function (e) { e.offline = true; throw e; })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) { if (!j.ok) throw new Error(j.error || 'Fehler'); return j; });
+  }
+  function can(what) { return configured() && !!(settings.features && settings.features[what]); }
+  function picList() { return all('Beans').map(function (b) { return { beanId: b.id, key: b.imageUrl || '' }; }); }
+  function loadPics() { if (can('images')) { B.upload(); B.ensure(picList()); } }
+  /* Nur die Bildfelder tauschen, damit unter dem Finger nichts springt */
+  function refreshPics(beanId) {
+    document.querySelectorAll('[data-bild]').forEach(function (el) { var b = get('Beans', el.dataset.bild); if (b && (!beanId || b.id === beanId)) el.outerHTML = pic(b, el.dataset.art); });
+    var c = $('#bohnenbild'), o = st.route && st.route.name === 'bean' ? get('Beans', st.route.id) : null;
+    if (c && o && (!beanId || o.id === beanId) && !typing()) c.innerHTML = picCard(o);
+  }
+  function setPic(b, key) {
+    st.picUndo = { id: b.id, old: b.imageUrl || '', gone: key === 'kein' };
+    put('Beans', { id: b.id, imageUrl: key }); st.picOpen = false; st.picLink = ''; st.picMsg = null;
+    if (can('images')) B.ensure([{ beanId: b.id, key: key }], true);
+    render();
+  }
+  /* Stand der Suche kommt mit jedem Abgleich: { bohnenId: { at, n, s } } */
+  function loadSearch() { try { st.search = JSON.parse(localStorage.getItem(K.such)) || {}; } catch (e) { st.search = {}; } }
+  function saveSearch(x) { st.search = x || {}; localStorage.setItem(K.such, JSON.stringify(st.search)); watchSearch(); }
+  function searching(x) { return !!x && x.s === 'laeuft'; }
+  /* Läuft eine Suche, kurz nachfragen, solange die App offen ist (höchstens 30 Minuten) */
+  function watchSearch() {
+    clearTimeout(st.searchTimer);
+    var on = Object.keys(st.search).some(function (id) { return searching(st.search[id]) && Date.now() - st.search[id].at < 18e5; });
+    if (on) st.searchTimer = setTimeout(function () { if (document.visibilityState === 'visible') syncNow(); }, 60000);
+  }
+
   /* ---------------- Sync ---------------- */
   function setStatus(kind, text) {
     var el = $('#sync-status');
@@ -114,13 +147,8 @@
     st.syncing = true; setStatus('busy');
     var batch = outbox.slice();
     var sent = {}; batch.forEach(function (o) { sent[o.seq] = true; });
-    return fetch(settings.apiUrl, {
-      method: 'POST', redirect: 'follow',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ token: settings.token, action: 'sync', changes: batch.map(function (o) { return { table: o.table, row: o.row }; }) })
-    }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    return api({ action: 'sync', changes: batch.map(function (o) { return { table: o.table, row: o.row }; }) })
       .then(function (j) {
-        if (!j.ok) throw new Error(j.error || 'Fehler');
         outbox = outbox.filter(function (o) { return !sent[o.seq]; });
         var pending = {};
         outbox.forEach(function (o) { (pending[o.table] = pending[o.table] || {})[o.row.id] = true; });
@@ -128,7 +156,9 @@
         db = res.db;
         res.requeue.forEach(function (q) { enqueue(q.table, q.row); });
         saveDb();
-        settings.lastSync = Date.now(); saveSettings();
+        settings.lastSync = Date.now(); settings.features = j.features || {}; saveSettings();
+        saveSearch(j.search); loadPics();
+        if (can('images')) B.prune(db.Beans.map(function (b) { return { beanId: b.id, key: b.imageUrl || '' }; }).concat(st.picUndo ? [{ beanId: st.picUndo.id, key: st.picUndo.old }] : []));
         st.syncing = false;
         if (outbox.length) { setStatus('pending'); if (res.requeue.length && !st.requeued) { st.requeued = true; return syncNow(); } }
         else setStatus('ok');
@@ -193,7 +223,7 @@
     var prev = st.route, r = st.route = parseRoute();
     var root = document.documentElement;
     if (TABS[r.name]) {
-      root.classList.remove('offen'); $('#blatt').innerHTML = ''; st.from = null;
+      root.classList.remove('offen'); $('#blatt').innerHTML = ''; st.from = null; st.picUndo = null;
       renderBase(r); showMsg(); return;
     }
     var bean = null, shot = null;
@@ -204,7 +234,7 @@
     if (r.name === 'shot' && !(prev && prev.name === 'shot')) st.from = prev && prev.name === 'bean' ? '#/bean/' + prev.id : null;
     var el = $('#blatt'), same = prev && prev.name === r.name && prev.id === r.id && el.innerHTML && r.name === 'bean';
     var y = same ? $('.inhalt', el).scrollTop : 0, open = same ? openDetails(el) : [];
-    if (!same) st.sel = null;
+    if (!same) { st.sel = null; st.picOpen = false; st.picUndo = null; st.picLink = ''; st.picMsg = null; }
     var v = r.name === 'bean' ? viewBean(bean) : r.name === 'shot' ? viewShot(r.q, shot) : viewBeanForm(bean);
     st.back = r.name === 'beanEdit' ? '#/bean/' + bean.id : r.name === 'shot' && st.from ? st.from : st.base.hash;
     el.innerHTML = '<div class="griff"></div><div class="bkopf"><div class="wachs"><h2 id="blatt-titel" class="z">' + esc(v.title) + '</h2>' + (v.sub ? '<div class="klein">' + esc(v.sub) + '</div>' : '') + '</div>' +
@@ -266,6 +296,39 @@
   function withUndo(t, rows) { var u = st.undo; if (!u || u.table !== t) return rows; var r = db[t].find(function (x) { return x.id === u.id && x.deleted; }); return r ? rows.concat([r]) : rows; }
   function undoRow(text) { return '<div class="zeile"><span class="wachs">' + esc(text) + '</span><button class="pille" data-action="undo">Rückgängig</button></div>'; }
 
+  /* Packung der Sorte. Der Name steht immer daneben, deshalb für die Vorlesehilfe versteckt. art: '' | 'm' | 'l' */
+  function pic(b, art) {
+    var u = b && B.url(b.id, b.imageUrl), z = b ? B.state(b.id, b.imageUrl) : 'ohne', load = z === 'laedt' || (z === 'wartet' && can('images') && navigator.onLine);
+    return '<span class="pbild ' + (art || '') + (u ? '' : load ? ' laedt' : ' leerb') + '" data-bild="' + esc(b ? b.id : '') + '" data-art="' + (art || '') + '" aria-hidden="true">' +
+      (u ? '<img src="' + u + '" alt="">' : load ? '' : icon('M6 3h12l-1 4 2 4v10H5V11l2-4zM7 7h10')) + '</span>';
+  }
+  /* Kopf im Fenster der Bohne: Bild groß, Geschmack, Bild ändern klappt an Ort und Stelle auf */
+  function picCard(b) {
+    var z = B.state(b.id, b.imageUrl), has = B.isImage(b.imageUrl), u = st.picUndo && st.picUndo.id === b.id ? st.picUndo : null, open = st.picOpen === b.id, x = st.search[b.id];
+    var note = z === 'fehler' ? 'Das Bild ließ sich nicht laden.' : has && z === 'wartet' && !can('images') ? 'Das Bild kommt, sobald das Google-Script aktualisiert ist.' : has && z === 'wartet' ? 'Das Bild kommt, sobald du wieder Netz hast.' : '';
+    var h = '<section class="karte"><div class="reihe kopfbild">' + pic(b, 'l') + '<div class="neben"><div class="klein">Geschmack laut Rösterei</div><p>' + esc(b.roasterNotes || (searching(x) ? 'wird gesucht' : '–')) + '</p>' +
+      (note ? '<p class="klein" style="margin-top:4px">' + note + '</p>' : '') +
+      '<button class="link" data-action="picToggle" data-id="' + esc(b.id) + '" aria-expanded="' + open + '">' + (open ? 'Auswahl schließen' : has ? 'Bild ändern ›' : 'Bild hinzufügen ›') + '</button></div></div>';
+    if (open) h += '<div class="felder trenn" style="margin-top:12px;padding-top:12px">' + (z === 'fehler' ? '<button class="link voll" data-action="picRetry" data-id="' + esc(b.id) + '">Bild noch einmal laden ›</button>' : '') +
+      '<label class="pille breit datei">Foto machen oder auswählen<input type="file" accept="image/*" data-change="picFile" data-id="' + esc(b.id) + '"></label>' +
+      '<div>' + field('Oder Link zur Produktseite oder zum Bild', '<input id="pic-link" class="eingabe" type="url" inputmode="url" autocapitalize="off" autocomplete="off" placeholder="https://" data-input="picLink" value="' + esc(st.picLink || '') + '">') +
+      '<button class="link" data-action="picLink" data-id="' + esc(b.id) + '">Bild von dort übernehmen ›</button></div>' +
+      (has ? '<button class="link rot" data-action="picRemove" data-id="' + esc(b.id) + '">Bild entfernen</button>' : '') + '</div>';
+    if (st.picMsg) h += '<p class="meldung err" role="alert" style="padding:8px 0 0">' + esc(st.picMsg) + '</p>';
+    if (u) h += '<div class="zeile trenn" style="margin-top:12px;padding-bottom:0" role="status"><span class="wachs">' + (u.gone ? 'Bild entfernt' : 'Bild geändert') + '</span><button class="pille" data-action="picUndo">Zurückholen</button></div>';
+    return h + '</section>';
+  }
+  /* Suche nach Angaben: was läuft, seit wann, wie lange, wo steht es danach */
+  function searchCard(b) {
+    var x = st.search[b.id]; if (!x) return '';
+    var min = (Date.now() - x.at) / 6e4, again = '<button class="link" data-action="search" data-id="' + esc(b.id) + '">Noch einmal suchen ›</button>', t, p, btn = '';
+    if (x.s === 'laeuft' && min < 20) { t = 'Infos und Bild werden gesucht'; p = 'Seit ' + clock(x.at) + ' Uhr, das dauert meist wenige Minuten. Du kannst die App schließen. Danach stehen die Angaben hier unter „Über die Bohne“.'; }
+    else if (x.s === 'laeuft') { t = 'Die Suche dauert länger als sonst'; p = 'Gestartet ' + dayText(x.at).replace('Heute', 'heute').replace('Gestern', 'gestern') + ' um ' + clock(x.at) + ' Uhr. Deine eigenen Angaben sind gespeichert.'; btn = again; }
+    else if (x.s === 'nichts') { t = 'Online nichts Passendes gefunden'; p = 'Trag die Angaben selbst ein, wenn du magst. Steht die Rösterei dabei, klappt die Suche besser.'; btn = again; }
+    else { t = 'Die Suche ist nicht gestartet'; p = 'Deine eigenen Angaben sind gespeichert.'; btn = again; }
+    return '<section class="karte" role="status"><h3 class="titel">' + t + '</h3><p class="klein" style="margin-top:4px">' + p + '</p>' + btn + '</section>';
+  }
+
   /* Eine Zeile je Shot, ganze Zeile öffnet das Bearbeiten */
   function shotLine(s, mode) {
     if (s.deleted) return undoRow('Shot gelöscht');
@@ -275,7 +338,7 @@
     var top = mode === 'day' ? when + ', ' + b.name : when;
     var bal = BALANCE.filter(function (x) { return x[0] === s.balance; }).map(function (x) { return x[1]; })[0];
     var sub = [mode === 'home' ? b.name : '', 'Mahlgrad ' + gr(s.grind), mode === 'home' ? '' : drinkText(s), mode === 'bean' && bal ? bal : '', ref ? 'dein Rezept' : '', imported(s) && mode !== 'home' ? 'importiert' : ''].filter(Boolean).join(', ');
-    return '<button class="zeile" data-action="nav" data-to="#/shot?edit=' + esc(s.id) + '"><span class="wachs"><span class="block fett kurz">' + esc(top) + '</span><span class="block klein kurz">' + esc(sub) + '</span></span>' +
+    return '<button class="zeile" data-action="nav" data-to="#/shot?edit=' + esc(s.id) + '">' + (mode === 'bean' ? '' : pic(b.id ? b : null)) + '<span class="wachs"><span class="block fett kurz">' + esc(top) + '</span><span class="block klein kurz">' + esc(sub) + '</span></span>' +
       '<span class="wert"><span class="z">' + timeText(s) + '</span><span class="klein">Note ' + num(s.rating, 1) + '</span></span>' + ARROW + '</button>';
   }
 
@@ -299,7 +362,7 @@
     var state = sess ? 'Dial-In läuft, ' + count(shotsOfSession(sess.id).length, 'Shot', 'Shots') : n ? 'Eingestellt nach ' + count(n, 'Shot', 'Shots') : b.roaster || 'Hauptbohne';
     var inSess = sess && last && last.sessionId === sess.id, rec = inSess ? last : ref;
     if (!inSess && rec && isNum(b.nextGrind)) rec = Object.assign({}, rec, { grind: b.nextGrind });
-    return '<section class="karte" style="padding-bottom:0"><div class="reihe"><h2 class="titel wachs">' + esc(b.name) + '</h2>' + (last ? '<span class="urteil ' + v.cls + '">' + v.word + '</span>' : '') + '</div><div class="klein">' + esc(state) + '</div>' +
+    return '<section class="karte" style="padding-bottom:0"><div class="reihe">' + pic(b, 'm') + '<div class="wachs"><h2 class="titel">' + esc(b.name) + '</h2><div class="klein">' + esc(state) + '</div>' + (last ? '<span class="urteil ' + v.cls + '">' + v.word + '</span>' : '') + '</div></div>' +
       '<p class="z aussage" style="margin-top:14px">' + (!last ? 'Noch kein Shot erfasst' : f === null ? 'Beim letzten Shot fehlt die Zeit' : 'Der letzte Shot lief ' + num(f, 1) + ' Sekunden') + '</p>' + (f !== null ? scale(f) : '') +
       (rec ? '<div class="trenn" style="margin-top:14px;padding-top:12px"><div class="klein" style="margin-bottom:4px">' + (inSess ? 'So war der letzte Shot' : 'Dein Rezept') + '</div>' + three(rec) + '</div>' : '') +
       '<button class="link voll trenn" style="margin-top:12px" data-action="nav" data-to="#/bean/' + esc(b.id) + '">Verlauf und Bohne ansehen ›</button></section>';
@@ -314,7 +377,7 @@
     var others = rotation().others.filter(function (b) { return main.indexOf(b) < 0; });
     if (others.length) h += head('Auch auf Start') + '<section class="karte liste">' + others.map(function (b) {
       var s = refShot(b), g = isNum(b.nextGrind) ? b.nextGrind : s ? s.grind : null;
-      return '<button class="zeile" data-action="nav" data-to="#/bean/' + esc(b.id) + '"><span class="wachs"><span class="block fett kurz">' + esc(b.name) + '</span><span class="block klein kurz">' + (s ? num(s.doseIn, 1) + ' g, ' + num(s.yieldOut, 1) + ' g Espresso, Note ' + num(s.rating, 1) : 'noch kein Shot') + '</span></span>' +
+      return '<button class="zeile" data-action="nav" data-to="#/bean/' + esc(b.id) + '">' + pic(b) + '<span class="wachs"><span class="block fett zweizeilig">' + esc(b.name) + '</span><span class="block klein kurz">' + (s ? num(s.doseIn, 1) + ' g, ' + num(s.yieldOut, 1) + ' g Espresso, Note ' + num(s.rating, 1) : 'noch kein Shot') + '</span></span>' +
         '<span class="wert"><span class="z">' + gr(g) + '</span><span class="klein">Mahlgrad</span></span>' + ARROW + '</button>';
     }).join('') + '</section>';
     return h;
@@ -356,7 +419,7 @@
       if (b.deleted) return undoRow(b.name + ' gelöscht');
       var s = info[b.id].ref, g = isNum(b.nextGrind) ? b.nextGrind : s ? s.grind : null;
       var sub = [b.isDailyDriver ? 'Hauptbohne' : b.inUse ? 'Auf Start' : '', openSession(b.id) ? 'Dial-In läuft' : '', b.roaster || 'Rösterei fehlt'].filter(Boolean).join(', ');
-      return '<button class="zeile" data-action="nav" data-to="#/bean/' + esc(b.id) + '"><span class="wachs"><span class="block fett kurz">' + esc(b.name) + '</span><span class="block klein kurz">' + esc(sub) + '</span></span>' +
+      return '<button class="zeile" data-action="nav" data-to="#/bean/' + esc(b.id) + '">' + pic(b) + '<span class="wachs"><span class="block fett zweizeilig">' + esc(b.name) + '</span><span class="block klein kurz">' + esc(sub) + '</span></span>' +
         '<span class="wert"><span class="z">' + num(s && s.rating, 1) + '</span><span class="klein">Mahlgrad ' + gr(g) + '</span></span>' + ARROW + '</button>';
     }).join('');
   }
@@ -364,7 +427,7 @@
   /* ---------------- Fenster: Bohne ---------------- */
   function viewBean(b) {
     var shots = shotsOf(b.id), ref = refShot(b), bags = bagsOf(b.id), sess = openSession(b.id);
-    var last = shots.filter(function (s) { return !imported(s); })[0] || null, f = flowOf(last), v = verdict(f), h = '';
+    var last = shots.filter(function (s) { return !imported(s); })[0] || null, f = flowOf(last), v = verdict(f), h = '<div id="bohnenbild">' + picCard(b) + '</div>' + searchCard(b);
     if (last) h += '<section class="karte"><div class="klein">Letzter Shot, ab dem ersten Tropfen</div><div class="reihe"><span class="z gross wachs">' + (f === null ? '–' : num(f, 1) + ' s') + '</span><span class="urteil ' + v.cls + '">' + v.word + '</span></div>' +
       '<p style="margin-top:6px">Dein Zielbereich ist ' + L.TARGET.tMin + ' bis ' + L.TARGET.tMax + ' Sekunden.</p></section>';
     if (sess) {
@@ -387,7 +450,7 @@
     var url = /^https?:\/\//.test(b.infoSource || '') ? b.infoSource : '';
     h += '<section class="karte liste"><details><summary><span>Über die Bohne</span></summary><div class="innen">' + info.map(function (i) { return '<div class="paar"><span>' + i[0] + '</span><span>' + esc(i[1]) + '</span></div>'; }).join('') +
       (url ? '<div class="paar"><span>Quelle</span><span><a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(url.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]) + '</a></span></div>' : '') +
-      (info.length ? '' : '<p>Noch keine Angaben.</p>') + '<button class="link voll" data-action="nav" data-to="#/bean/' + esc(b.id) + '/edit">Bohne bearbeiten ›</button></div></details>';
+      (info.length ? '' : '<p>Noch keine Angaben.</p>') + (can('search') && !url && !st.search[b.id] ? '<button class="link voll" data-action="search" data-id="' + esc(b.id) + '">Infos online suchen ›</button>' : '') + '<button class="link voll" data-action="nav" data-to="#/bean/' + esc(b.id) + '/edit">Bohne bearbeiten ›</button></div></details>';
     h += '<details><summary><span>Packungen</span><span class="klein">' + bags.length + '</span></summary><div class="innen">' + bags.map(function (g) {
       var a = daysSince(g.roastDate);
       return '<div class="zeile"><span class="wachs"><span class="block fett">' + (g.roastDate ? 'Röstung ' + new Date(g.roastDate + 'T00:00:00').toLocaleDateString('de-DE') : 'Ohne Röstdatum') + '</span><span class="block klein">' + esc([a !== null ? ageText(a) + ' alt' : '', isNum(g.weightG) ? num(g.weightG, 0) + ' g' : '', isNum(g.priceEur) ? fixed(g.priceEur, 2) + ' €' : '', g.status].filter(Boolean).join(', ')) + '</span></span>' +
@@ -486,7 +549,7 @@
     var sess = all('Sessions').filter(function (s) { return s.status === 'fertig'; }), spS = sess.map(function (s) { return shotsOfSession(s.id).length; }), flows = shots.map(flowOf).filter(isNum), ratios = shots.map(L.ratioOf).filter(isNum), step = sps();
     var pair = function (a, b) { return '<div class="paar weit"><span>' + a + '</span><span class="z">' + b + '</span></div>'; };
     h += '<section class="karte liste">' + fold('Nach Röstgrad', dotRows(rl)) + fold('Nach Mischung', dotRows(rb)) +
-      fold('Beste Bohnen', '<div class="liste">' + top.slice(0, 10).map(function (b) { return '<button class="zeile" data-action="nav" data-to="#/bean/' + esc(b.id) + '"><span class="wachs"><span class="block fett kurz">' + esc(b.name) + '</span><span class="block klein kurz">' + esc((b.roaster || 'Rösterei fehlt').replace(/ \(.*\)/, '')) + '</span></span><span class="wert"><span class="z">' + num(b.score, 1) + '</span></span>' + ARROW + '</button>'; }).join('') + '</div>') +
+      fold('Beste Bohnen', '<div class="liste">' + top.slice(0, 10).map(function (b) { return '<button class="zeile" data-action="nav" data-to="#/bean/' + esc(b.id) + '">' + pic(b) + '<span class="wachs"><span class="block fett zweizeilig">' + esc(b.name) + '</span><span class="block klein kurz">' + esc((b.roaster || 'Rösterei fehlt').replace(/ \(.*\)/, '')) + '</span></span><span class="wert"><span class="z">' + num(b.score, 1) + '</span></span>' + ARROW + '</button>'; }).join('') + '</div>') +
       fold('Beste Röstereien', dotRows(ro.slice(0, 10)) + (rated.length >= 15 ? '<p class="klein" style="margin-top:8px">Nur Röstereien mit mindestens 2 bewerteten Bohnen.</p>' : '')) +
       fold('Shots pro Woche', weekChart(shots.filter(function (s) { return s.source !== 'import'; }))) +
       fold('Dial-In in Zahlen', pair('Abgeschlossene Dial-Ins', sess.length) + pair('Shots je Dial-In im Schnitt', spS.length ? fixed(spS.reduce(function (a, b) { return a + b; }, 0) / spS.length, 1) : '–') + pair('Übliche Zeit ab erstem Tropfen', flows.length ? num(L.median(flows), 1) + ' s' : '–') + pair('Übliches Verhältnis', ratios.length ? '1 zu ' + num(L.median(ratios), 1) : '–') + (step ? pair('Ein Schritt am Mahlgrad ändert etwa', num(step, 1) + ' s') : '')) + '</section>';
@@ -498,7 +561,7 @@
   function viewBeanForm(b) {
     var isNew = !b; b = b || { name: '', roastLevel: null };
     var inp = function (n, ph, x) { return '<input class="eingabe" name="' + n + '" value="' + esc(b[n]) + '" placeholder="' + esc(ph || '') + '"' + (x || '') + '>'; };
-    var h = '<form id="form" data-submit="saveBean" style="display:flex;flex-direction:column;gap:12px"><input type="hidden" name="id" value="' + esc(b.id || '') + '"><section class="karte felder">' +
+    var h = '<form id="form" data-submit="saveBean" data-voll="' + ['roaster', 'origin', 'process', 'roastLevel', 'composition', 'roasterNotes', 'roasterRecipe'].filter(function (k) { return b[k]; }).join(',') + '" style="display:flex;flex-direction:column;gap:12px"><input type="hidden" name="id" value="' + esc(b.id || '') + '"><section class="karte felder">' +
       field('Name', inp('name', 'Neunbar', ' required')) + field('Rösterei', inp('roaster', 'Elbgold', ' list="roasters"')) + '<datalist id="roasters">' + unique(all('Beans').map(function (x) { return x.roaster; })).map(function (r) { return '<option value="' + esc(r) + '">'; }).join('') + '</datalist>' +
       field('Röstgrad', '<select class="eingabe" name="roastLevel">' + ROAST.map(function (r, i) { return opt(i || '', r || 'Keine Angabe', b.roastLevel || ''); }).join('') + '</select>') + field('Mischung', inp('composition', '80 % Arabica, 20 % Robusta')) + field('Geschmack laut Rösterei', inp('roasterNotes', 'Schokolade, Haselnuss')) + '</section>';
     if (isNew) h += '<section class="karte felder"><h3 class="titel">Packung</h3>' + field('Röstdatum', '<input class="eingabe" type="date" name="roastDate">') + field('Gewicht in g', '<input class="eingabe" type="number" inputmode="decimal" step="any" name="weightG" placeholder="250">') + '</section>';
@@ -581,7 +644,7 @@
       h += '<section class="rat"><div class="klein">Startrezept für diesen Shot</div><div class="z aussage" style="margin:2px 0 4px">Mahlgrad ' + gr(v.grind) + ', ' + num(v.doseIn, 1) + ' g, ' + num(v.yieldOut, 1) + ' g Espresso</div><p>' +
         (planned ? 'Das ist für diese Bohne geplant und schon eingetragen.' : (start.similar ? 'Abgeleitet aus ähnlichen Bohnen: ' : 'Abgeleitet aus deinen gut bewerteten Bohnen: ') + esc(start.basedOn.slice(0, 3).join(', ')) + (start.basedOn.length > 3 ? ' und ' + (start.basedOn.length - 3) + ' weitere' : '') + '.') + '</p></section>';
     }
-    h += '<section class="karte eng"><label class="bohnenwahl"><span class="fett">Bohne</span><select name="beanId"' + (ed ? '' : ' data-change="shotBean"') + '>' + beans.map(function (b) { return opt(b.id, b.name, bean.id); }).join('') + '</select>' + ARROW + '</label>' +
+    h += '<section class="karte eng"><label class="bohnenwahl">' + pic(bean) + '<span class="fett">Bohne</span><select name="beanId"' + (ed ? '' : ' data-change="shotBean"') + '>' + beans.map(function (b) { return opt(b.id, b.name, bean.id); }).join('') + '</select>' + ARROW + '</label>' +
       stepper('Mahlgrad', settings.smallerIsFiner ? 'kleiner ist feiner' : 'größer ist feiner', 'grind', v.grind, grindStep(), 1) + stepper('Bohnen', '17 bis 18 g', 'doseIn', v.doseIn, 0.1, 1) + stepper('Espresso', '', 'yieldOut', v.yieldOut, 0.5, 1, ' id="ratio"') +
       (settings.showTemp ? stepper('Temperatur', 'in °C', 'tempC', v.tempC, 0.5, 1) : '') + '</section>';
     h += '<section class="karte"><div class="reihe"><div class="wachs"><div class="klein">' + (st.form.pre === null ? 'Gesamtzeit' : 'Zeit ab dem ersten Tropfen') + '</div><div class="z gross" id="sw-live">–</div></div><button type="button" id="sw-btn" class="pille" data-action="stopwatch">Uhr starten</button></div>' +
@@ -786,6 +849,25 @@
       download('espresso-shots-' + today() + '.csv', '\ufeff' + lines.join('\n'), 'text/csv');
     }
   };
+  Object.assign(actions, {
+    picToggle: function (d) { st.picOpen = st.picOpen === d.id ? false : d.id; st.picMsg = null; render(); },
+    picRemove: function (d) { setPic(get('Beans', d.id), 'kein'); },
+    picUndo: function () { var u = st.picUndo; st.picUndo = null; if (!u) return; put('Beans', { id: u.id, imageUrl: u.old }); loadPics(); render(); },
+    picRetry: function (d) { var b = get('Beans', d.id); B.ensure([{ beanId: b.id, key: b.imageUrl }], true); st.picOpen = false; render(); },
+    picLink: function (d) {
+      var v = $('#pic-link').value.trim().replace(/^http:/i, 'https:'); st.picLink = v;
+      if (!/^https:\/\/[^\s]+\.[^\s]+/i.test(v)) { st.picMsg = 'Füge einen Link ein, der mit https:// beginnt.'; return render(); }
+      setPic(get('Beans', d.id), v);
+    },
+    search: function (d, el) {
+      el.disabled = true; el.textContent = 'Suche wird gestartet';
+      api({ action: 'search', beanId: d.id }).then(function (j) { saveSearch(j.search); render(); }, function (e) { render(); toast(e.offline ? 'Keine Verbindung. Versuch es noch einmal, sobald du Netz hast.' : 'Die Suche ist nicht gestartet: ' + e.message + '.', true); });
+    }
+  });
+  function picFile(input) {
+    var id = input.dataset.id, file = input.files[0]; if (!file) return;
+    B.photo(id, file).then(function (key) { setPic(get('Beans', id), key); loadPics(); }, function () { st.picMsg = 'Dieses Foto ließ sich nicht öffnen. Nimm ein anderes.'; render(); });
+  }
   function offerUndo(u) {
     st.undo = u; clearTimeout(st.undoTimer);
     st.undoTimer = setTimeout(function () { st.undo = null; if (!isFormRoute() && !typing()) render(); }, 10000);
@@ -805,6 +887,8 @@
       decaf: f.decaf.checked, archived: f.archived ? f.archived.checked : false
     };
     if (!row.name) return toast('Bitte gib einen Namen an.', true);
+    // Hat die Suche ein Feld gefüllt, während das Formular offen war, darf das leere Feld es nicht löschen
+    if (id) { var cur = get('Beans', id) || {}; ['roaster', 'origin', 'process', 'roastLevel', 'composition', 'roasterNotes', 'roasterRecipe'].forEach(function (k) { if ((row[k] === '' || row[k] === null) && !(f.dataset.voll || '').split(',').includes(k)) row[k] = cur[k] === undefined ? row[k] : cur[k]; }); }
     if (row.isDailyDriver) all('Beans').forEach(function (b) { if (b.id !== row.id && b.isDailyDriver) put('Beans', { id: b.id, isDailyDriver: false, inUse: true }, { noSync: true }); });
     if (!id) {
       Object.assign(row, { referenceShotId: '', nextGrind: null, createdAt: new Date().toISOString() });
@@ -892,17 +976,20 @@
   document.addEventListener('input', function (e) {
     var k = e.target.getAttribute('data-input'); if (!k) return;
     if (k === 'listQuery') { st.listQuery = e.target.value; $('#beanlist').innerHTML = beanRows(); return; }
+    if (k === 'picLink') { st.picLink = e.target.value; return; }
     updateRatio(); if (k === 'timeS') showTime();
   });
   document.addEventListener('input', function (e) { if (e.target.closest('#form')) st.dirty = true; });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && document.documentElement.classList.contains('offen')) actions.closeOutside(); });
   document.addEventListener('change', function (e) {
+    if (e.target.name === 'beanId') { var pb = e.target.parentNode.querySelector('[data-bild]'), nb = get('Beans', e.target.value); if (pb && nb) pb.outerHTML = pic(nb); }
     var k = e.target.getAttribute('data-change'); if (!k) return;
     if (k === 'shotsBean') { go('#/shots' + (e.target.value ? '?bean=' + e.target.value : '')); return; }
     if (k === 'shotBean') go('#/shot?bean=' + e.target.value);
     if (k === 'showTemp') { settings.showTemp = e.target.checked; saveSettings(); }
     if (k === 'finer') { settings.smallerIsFiner = e.target.checked; saveSettings(); }
     if (k === 'importFile') importFile(e.target);
+    if (k === 'picFile') picFile(e.target);
   });
   document.addEventListener('submit', function (e) {
     var f = e.target; var k = f.getAttribute('data-submit'); if (!k) return;
@@ -915,8 +1002,9 @@
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') syncNow(); });
 
   /* ---------------- Start ---------------- */
-  load();
+  load(); loadSearch();
   render();
+  B.init(api, refreshPics).then(loadPics);
   setStatus(configured() ? (outbox.length ? 'pending' : 'ok') : 'local');
   syncNow();
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
