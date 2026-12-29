@@ -451,7 +451,7 @@
     h += '<section class="karte"><h3 class="titel" style="margin-bottom:8px">Auf der Startseite</h3><div class="wahl" role="group" aria-label="Auf der Startseite">' + [['dd', 'Hauptbohne'], ['use', 'Auch zeigen'], ['', 'Nicht zeigen']].map(function (o) { return '<button data-action="place" data-id="' + esc(b.id) + '" data-v="' + o[0] + '" aria-pressed="' + (place === o[0]) + '"' + (place === o[0] ? ' class="on"' : '') + '>' + o[1] + '</button>'; }).join('') + '</div></section>';
 
     var proc = PROCESSES.filter(function (p) { return p[0] && p[0] === b.process; }).map(function (p) { return p[1]; })[0];
-    var info = [['Rösterei', b.roaster], ['Mischung', b.composition], ['Herkunft', b.origin], ['Aufbereitung', proc], ['Röstgrad', ROAST[b.roastLevel || 0]], ['Geschmack', b.roasterNotes], ['Koffein', b.decaf ? 'entkoffeiniert' : ''], ['Rezept der Rösterei', b.roasterRecipe], ['Deine Notiz', b.notes]].filter(function (x) { return x[1]; });
+    var info = [['Rösterei', b.roaster], ['Mischung', b.composition], ['Herkunft', b.origin], ['Aufbereitung', proc], ['Röstgrad', ROAST[b.roastLevel || 0]], ['Geschmack', b.roasterNotes], ['Koffein', b.decaf ? 'entkoffeiniert' : ''], [recipeSource(b.roasterRecipe).label, recipeSource(b.roasterRecipe).text], ['Deine Notiz', b.notes]].filter(function (x) { return x[1]; });
     var url = /^https?:\/\//.test(b.infoSource || '') ? b.infoSource : '';
     h += '<section class="karte liste"><details><summary><span>Über die Bohne</span></summary><div class="innen">' + info.map(function (i) { return '<div class="paar"><span>' + i[0] + '</span><span>' + esc(i[1]) + '</span></div>'; }).join('') +
       (url ? '<div class="paar"><span>Quelle</span><span><a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(url.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]) + '</a></span></div>' : '') +
@@ -572,7 +572,7 @@
     if (isNew) h += '<section class="karte felder"><h3 class="titel">Packung</h3>' + field('Röstdatum', '<input class="eingabe" type="date" name="roastDate">') + field('Gewicht in g', '<input class="eingabe" type="number" inputmode="decimal" step="any" name="weightG" placeholder="250">') + '</section>';
     h += '<section class="karte liste">' + check('isDailyDriver', b.isDailyDriver, 'Hauptbohne', 'steht auf Start ganz oben') + check('inUse', b.inUse, 'Auch auf Start zeigen') + check('decaf', b.decaf, 'Entkoffeiniert') + (isNew ? '' : check('archived', b.archived, 'Archiviert', 'nicht mehr im Haus')) + '</section>';
     h += '<section class="karte liste"><details><summary><span>Mehr angeben</span></summary><div class="innen">' + field('Herkunft', inp('origin', 'Brasilien, Äthiopien')) + field('Aufbereitung', '<select class="eingabe" name="process">' + PROCESSES.map(function (p) { return opt(p[0], p[0] ? p[1] : 'Keine Angabe', b.process || ''); }).join('') + '</select>') +
-      field('Rezept der Rösterei', inp('roasterRecipe', '18 g, 36 g Espresso, 27 s')) + field('Deine Notiz', '<textarea class="eingabe" name="notes" rows="3">' + esc(b.notes) + '</textarea>') + '</div></details></section>' +
+      field('Rezept', inp('roasterRecipe', '18 g, 36 g Espresso, 27 s')) + field('Deine Notiz', '<textarea class="eingabe" name="notes" rows="3">' + esc(b.notes) + '</textarea>') + '</div></details></section>' +
       (isNew ? '' : '<button class="link rot" type="button" data-action="delBean" data-id="' + esc(b.id) + '">Bohne löschen</button>') + '</form>';
     return { title: isNew ? 'Bohne anlegen' : 'Bohne bearbeiten', sub: isNew ? '' : b.name, body: h, foot: '<button class="pille voll breit" type="submit" form="form">' + (isNew ? 'Bohne speichern' : 'Änderung speichern') + '</button>' };
   }
@@ -603,14 +603,23 @@
   function seg(g, list, cur, cls) {
     return '<div class="wahl ' + (cls || '') + '" role="group">' + list.map(function (o) { return '<button type="button" data-action="seg" data-g="' + g + '" data-v="' + o[0] + '" aria-pressed="' + (cur === o[0]) + '"' + (o[2] ? ' aria-label="' + o[2] + '"' : '') + (cur === o[0] ? ' class="on"' : '') + '>' + o[1] + '</button>'; }).join('') + '</div>';
   }
-  /* Rezept der Rösterei, ganz oben beim nächsten Shot. Der Hinweis nennt nur, was von Michaels festen Vorgaben abweichen kann. */
+  /* Herkunft steht am Ende in Klammern, etwa „(Forum)“. Ohne Klammer stammt das Rezept von der Rösterei, Unklares heißt nur „Rezept“. */
+  function recipeSource(raw) {
+    var notes = String(raw || '').match(/\([^()]*[a-zäöü]{3,}[^()]*\)/ig) || [];
+    if (!notes.length) return { label: 'Rezept der Rösterei', text: String(raw || '') };
+    var m = /^([^()]*(?:\([\d:.,\s–-]+\)[^()]*)*)\(\s*(Testbericht|Forum|Händler|Shop|Blog|Video|Rösterei)(?:\s*[,:]\s*([^()]+))?\s*\)\s*\.?$/i.exec(raw);
+    if (notes.length > 1 || !m) return { label: 'Rezept', text: raw };
+    var k = m[2].charAt(0).toUpperCase() + m[2].slice(1).toLowerCase();
+    return { label: (k === 'Rösterei' ? 'Rezept der Rösterei' : 'Rezept laut ' + k) + (m[3] ? ', ' + m[3].trim() : ''), text: m[1].trim() };
+  }
+  /* Rezept zur Sorte, ganz oben beim nächsten Shot. Der Hinweis nennt nur, was von Michaels festen Vorgaben abweichen kann. */
   function recipeCard(b) {
     var raw = String(b.roasterRecipe || '').trim(); if (!raw) return '';
-    var test = /\(testbericht\)/i.test(raw), text = raw.replace(/\s*\(testbericht\)/ig, ''), T = L.TARGET, hints = [];
+    var src = recipeSource(raw), text = src.text, T = L.TARGET, hints = [];
     var d = /(\d+(?:[.,]\d+)?)(?:\s*(?:–|-|bis)\s*(\d+(?:[.,]\d+)?))?\s*g(?![a-zäöü])(?!\s*(?:Ertrag|Espresso))/i.exec(text);
     if (d && (parseNum(d[1]) > 18 || parseNum(d[2] || d[1]) < 17)) hints.push('Deine Bohnenmenge bleibt bei 17 bis 18 g.');
     if (/\d\s*(s|sek\.?|sekunden)(?![a-zäöü])/i.test(text)) hints.push('Die Zeit kann ab Start der Pumpe gemeint sein. Dein Ziel bleibt ' + T.tMin + ' bis ' + T.tMax + ' s ab dem ersten Tropfen.');
-    return '<section class="karte rezept"><h3 class="klein">' + (test ? 'Rezept laut Testbericht' : 'Rezept der Rösterei') + '</h3><p class="z ' + (text.length > 70 ? 'titel' : 'aussage') + '">' + esc(text) + '</p>' + (hints.length ? '<p class="klein">' + hints.join(' ') + '</p>' : '') + '</section>';
+    return '<section class="karte rezept"><h3 class="klein">' + esc(src.label) + '</h3><p class="z ' + (text.length > 70 ? 'titel' : 'aussage') + '">' + esc(text) + '</p>' + (hints.length ? '<p class="klein">' + hints.join(' ') + '</p>' : '') + '</section>';
   }
   function viewShot(q, ed) {
     var beans = all('Beans').filter(function (b) { return !b.archived; }).sort(function (a, b) { return (b.isDailyDriver - a.isDailyDriver) || a.name.localeCompare(b.name, 'de'); });
