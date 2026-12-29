@@ -7,6 +7,8 @@
   var NUMERIC = ['grindStep', 'roastLevel', 'weightG', 'priceEur', 'doseIn', 'grind', 'timeS',
     'yieldOut', 'tempC', 'milkMl', 'rating', 'balance', 'body', 'sweetness', 'roastAgeDays',
     'updatedAt', 'nextGrind', 'nextDoseIn', 'nextYieldOut', 'firstDropS', 'shipEur', 'freeFromEur'];
+  // Spalten, die das Script weglässt, solange sie im Sheet leer sind (LATE_COLUMNS in backend/Code.gs, ohne Bild und Suche)
+  var LATE = ['firstDropS', 'machineId', 'inUse'];
   var BOOL = ['active', 'decaf', 'isDailyDriver', 'archived', 'inUse', 'experiment', 'deleted'];
 
   // Zielkorridor für die Bezugszeit
@@ -71,7 +73,8 @@
           map[r.id] = l ? Object.assign({}, l, r) : r;
           // Gleicher Stand, aber Server-Feld leer (z. B. gerade neu angelegte Spalte): lokalen Wert behalten und nachsenden
           if (l && r.updatedAt === l.updatedAt) {
-            var lost = Object.keys(r).filter(function (k) { return isBlank(r[k]) && !isBlank(l[k]); });
+            var lost = Object.keys(r).concat(LATE.filter(function (k) { return !(k in r); }))
+              .filter(function (k) { return isBlank(r[k]) && !isBlank(l[k]); });
             if (lost.length) {
               lost.forEach(function (k) { map[r.id][k] = l[k]; });
               requeue.push({ table: t, row: map[r.id] });
