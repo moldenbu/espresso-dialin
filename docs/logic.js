@@ -197,8 +197,8 @@
     var grindSteps = 0, yieldDelta = 0, doseDelta = 0, tempDelta = 0, done = false;
 
     function stepsFor(dt) {
-      if (sps) return clamp(Math.round(Math.abs(dt) / sps), 1, 4);
-      return clamp(Math.round(Math.abs(dt) / 4), 1, 4); // Annahme ca. 4 s pro Schritt
+      if (sps) return clamp(Math.round(Math.abs(dt) / sps), 1, 2);
+      return clamp(Math.round(Math.abs(dt) / 4), 1, 2); // Annahme ca. 4 s pro Schritt
     }
     var fast = t !== null && t < TARGET.tMin;
     var slow = t !== null && t > TARGET.tMax;
@@ -250,6 +250,23 @@
       if (grindSteps > 0 && fastG.length) {
         var finestFast = fastG.sort(function (a, c) { return fineness(c) - fineness(a); })[0];
         if (fineness(prop) <= fineness(finestFast)) { prop = finestFast + finerDir * step; reasons.push('Bei ' + String(round(finestFast, 2)).replace('.', ',') + ' lief es schon zu schnell, deshalb gleich auf ' + String(round(prop, 2)).replace('.', ',') + '.'); }
+      }
+      // Schon ein zu schneller und ein zu langsamer Mahlgrad bekannt: Ziel liegt dazwischen
+      var known = hist.concat([shot]).filter(function (h) { return isNum(h.grind) && isNum(h.timeS); });
+      var pick = function (test, dir) { return known.filter(function (h) { return test(flowOf(h)); }).sort(function (a, c) { return dir * (fineness(a.grind) - fineness(c.grind)); })[0]; };
+      var tooFast = pick(function (f) { return f < TARGET.tMin; }, -1), tooSlow = pick(function (f) { return f > TARGET.tMax; }, 1);
+      if ((fast || slow) && tooFast && tooSlow && fineness(tooFast.grind) < fineness(tooSlow.grind)) {
+        var gap = Math.round(Math.abs(tooSlow.grind - tooFast.grind) / step);
+        var part = (TARGET.tMid - flowOf(tooFast)) / (flowOf(tooSlow) - flowOf(tooFast)) * gap;
+        var off = gap > 1 ? clamp(Math.round(part), 1, gap - 1) : Math.round(part);
+        prop = tooFast.grind + finerDir * off * step;
+        var gz = function (g) { return String(round(g, 2)).replace('.', ','); };
+        reasons.push('Bei ' + gz(tooFast.grind) + ' lief es zu schnell, bei ' + gz(tooSlow.grind) + ' zu langsam, deshalb ' + gz(prop) + '.');
+      }
+      // Shot im Ziel, aber der Nachbarwert ist schon als zu schnell/zu langsam bekannt: nicht dorthin zurück
+      if (!fast && !slow && ((grindSteps < 0 && tooFast && fineness(prop) <= fineness(tooFast.grind)) || (grindSteps > 0 && tooSlow && fineness(prop) >= fineness(tooSlow.grind)))) {
+        reasons.push('Der nächste Mahlgrad war schon außerhalb der Zielzeit, deshalb bleibt es hier.');
+        prop = shot.grind;
       }
       grindSteps = Math.round((prop - shot.grind) / (finerDir * step));
     }
