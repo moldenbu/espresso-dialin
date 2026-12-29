@@ -154,6 +154,9 @@ summary .klein { font-weight: 400; } summary .z { font-size: 1.0625rem; }
 /* Empfehlung */
 .rat { background: var(--acc2); border-radius: 18px; padding: 16px; } .rat .wahl { margin-top: 12px; } .rat p + p { margin-top: 4px; }
 
+/* Rezept der Rösterei im Shot-Fenster */
+.rezept h3 { font-weight: 400; } .rezept p { margin-top: 4px; overflow-wrap: anywhere; }
+
 /* Diagramme */
 .bild { width: 100%; height: auto; display: block; } .bild text { font-size: 11px; fill: var(--mute); font-family: Inter, sans-serif; }
 .ablese { display: flex; align-items: center; margin: 0 -10px; min-height: 44px; } .ablese > span { flex: 1; text-align: center; font-size: 0.8125rem; color: var(--mute); } .ablese b { color: var(--ink); }

@@ -603,6 +603,15 @@
   function seg(g, list, cur, cls) {
     return '<div class="wahl ' + (cls || '') + '" role="group">' + list.map(function (o) { return '<button type="button" data-action="seg" data-g="' + g + '" data-v="' + o[0] + '" aria-pressed="' + (cur === o[0]) + '"' + (o[2] ? ' aria-label="' + o[2] + '"' : '') + (cur === o[0] ? ' class="on"' : '') + '>' + o[1] + '</button>'; }).join('') + '</div>';
   }
+  /* Rezept der Rösterei, ganz oben beim nächsten Shot. Der Hinweis nennt nur, was von Michaels festen Vorgaben abweichen kann. */
+  function recipeCard(b) {
+    var raw = String(b.roasterRecipe || '').trim(); if (!raw) return '';
+    var test = /\(testbericht\)/i.test(raw), text = raw.replace(/\s*\(testbericht\)/ig, ''), T = L.TARGET, hints = [];
+    var d = /(\d+(?:[.,]\d+)?)(?:\s*(?:–|-|bis)\s*(\d+(?:[.,]\d+)?))?\s*g(?![a-zäöü])(?!\s*(?:Ertrag|Espresso))/i.exec(text);
+    if (d && (parseNum(d[1]) > 18 || parseNum(d[2] || d[1]) < 17)) hints.push('Deine Bohnenmenge bleibt bei 17 bis 18 g.');
+    if (/\d\s*(s|sek\.?|sekunden)(?![a-zäöü])/i.test(text)) hints.push('Die Zeit kann ab Start der Pumpe gemeint sein. Dein Ziel bleibt ' + T.tMin + ' bis ' + T.tMax + ' s ab dem ersten Tropfen.');
+    return '<section class="karte rezept"><h3 class="klein">' + (test ? 'Rezept laut Testbericht' : 'Rezept der Rösterei') + '</h3><p class="z ' + (text.length > 70 ? 'titel' : 'aussage') + '">' + esc(text) + '</p>' + (hints.length ? '<p class="klein">' + hints.join(' ') + '</p>' : '') + '</section>';
+  }
   function viewShot(q, ed) {
     var beans = all('Beans').filter(function (b) { return !b.archived; }).sort(function (a, b) { return (b.isDailyDriver - a.isDailyDriver) || a.name.localeCompare(b.name, 'de'); });
     var bean = ed ? get('Beans', ed.beanId) : get('Beans', q.bean) || mainBeans()[0] || beans[0];
@@ -640,7 +649,7 @@
       flavors: String(ed.flavors || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean) });
     var bag = (ed && get('Bags', ed.bagId)) || currentBag(bean.id), bags = bagsOf(bean.id), rating = ed && ed.rating ? ed.rating : 0;
 
-    var h = '<form id="form" data-submit="saveShot" style="display:flex;flex-direction:column;gap:12px" novalidate>';
+    var h = '<form id="form" data-submit="saveShot" style="display:flex;flex-direction:column;gap:12px" novalidate>' + (ed ? '' : recipeCard(bean));
     if (sugg) {
       var a = advice(sugg, lastSess, v), g0 = lastSess.grind, g1 = sugg.next.grind;
       h += '<section class="rat"><div class="klein">Empfehlung für diesen Shot</div><div class="z aussage" style="margin:2px 0 4px">' + esc(a.title) + '</div><p>' + esc(a.why) + '</p>' + (manualGrind ? '<p>Eingetragen ist ' + gr(bean.nextGrind) + ', weil du das vorgemerkt hattest.</p>' : '') +
