@@ -183,3 +183,7 @@ Einmalig einrichten (Rechner, etwa 5 Minuten):
 3. Oben im Auswahlfeld **`setup`** wählen → **„Ausführen“**, Berechtigungen bestätigen, falls Google fragt.
 4. **Bereitstellen → Bereitstellungen verwalten → ✏️ Bearbeiten → Version: „Neue Version“ → Bereitstellen.** Die URL und der Token bleiben gleich.
 5. App auf dem iPhone öffnen, **Bohnen → „Vorschläge für neue Sorten“ → „Neue Sorten suchen“**.
+
+## Dublettenprüfung beim Anlegen (29.12.2026)
+
+Beim Anlegen einer Bohne und in den Vorschlägen fragt die App nach, wenn es die Sorte wohl schon gibt. Verglichen wird der Name ohne Rösterei und ohne Füllwörter, Tippfehler sind erlaubt. Mit „Ja“ öffnest du die vorhandene Sorte oder legst dort die neue Packung an, mit „Nein“ entsteht eine eigene Sorte. Die Regeln stehen in `docs/logic.js` (`findTwin`). Am Google-Script ändert sich nichts.

@@ -444,6 +444,17 @@
   function lastRound() { return db.Vorschlaege.reduce(function (m, t) { return t.round > m ? t.round : m; }, ''); }
   function adopted(t) { return t.status === 'uebernommen' ? get('Beans', t.beanId) : null; }
   function byTip(a, b) { return a.round !== b.round ? (a.round < b.round ? 1 : -1) : a.id < b.id ? -1 : 1; }
+  /* Dublette: Frage mit der vorhandenen Sorte und zwei Antworten, im Formular und bei den Vorschlägen */
+  function twinOf(bean, skip) { return L.findTwin(bean, all('Beans').sort(function (a, b) { return lastActivity(b) - lastActivity(a); }), skip); }
+  function tipTwin(t) { return twinOf(t); }
+  function twinCard(twin, yes, yesText, no, noText, id) {
+    var b = twin.bean, ref = refShot(b), n = shotsOf(b.id).length;
+    var sub = [b.roaster && b.name.toLowerCase().indexOf(b.roaster.toLowerCase()) < 0 ? b.roaster.replace(/ \(.*\)/, '') : '', ref && ref.rating ? 'Note ' + num(ref.rating, 1) : n ? count(n, 'Shot', 'Shots') : 'noch kein Shot', b.archived ? 'archiviert' : ''].filter(Boolean).join(', ');
+    return '<section class="frage"><h3 class="titel">' + (twin.level === 'same' ? 'Hast du diese Sorte schon?' : 'Ähnlicher Name, dieselbe Sorte?') + '</h3>' +
+      '<div class="zeile">' + pic(b) + '<span class="wachs"><span class="block fett zweizeilig">' + esc(b.name) + '</span><span class="block klein">' + esc(sub) + '</span></span></div>' +
+      '<button type="button" class="pille breit" data-action="' + yes + '" data-id="' + esc(id || '') + '" data-bean="' + esc(b.id) + '">' + yesText + '</button>' +
+      '<button type="button" class="pille breit" data-action="' + no + '" data-id="' + esc(id || '') + '">' + noText + '</button></section>';
+  }
   function tipRow(t, sub) {
     return '<button class="zeile" style="min-height:64px" data-action="nav" data-to="#/tip/' + esc(t.id) + '">' + pic(t) + '<span class="wachs"><span class="block fett zweizeilig">' + esc(t.name) + '</span><span class="block klein">' + esc(sub) + '</span></span>' +
       '<span class="wert"><span class="z">' + euro(t.priceEur) + '</span>' + (isNum(t.weightG) ? '<span class="klein">' + num(t.weightG, 0) + ' g</span>' : '') + '</span>' + ARROW + '</button>';
@@ -455,15 +466,16 @@
       '<p class="klein" style="margin:4px 0 8px">Das könnte dir schmecken. Shop: ' + esc(list[0].shop) + '</p><div class="liste">' +
       list.map(function (t) { return tipRow(t, t.roasterNotes); }).join('') + '<button class="link voll" data-action="nav" data-to="#/tips">Alle Vorschläge ›</button></div></section>';
   }
-  function tipTaken(b) {
-    return '<div class="reihe" style="flex-wrap:wrap;gap:4px 12px;min-height:44px"><span class="urteil gut">In deinen Bohnen</span><span class="wachs"></span>' +
-      (shotsOf(b.id).length ? '' : '<button class="link" data-action="tipUndo" data-id="' + esc(b.id) + '">Rückgängig</button>') + '</div>';
+  function tipTaken(t, b) {
+    var bag = t.bagId ? get('Bags', t.bagId) : null, used = t.bagId ? !bag || all('Shots').some(function (s) { return s.bagId === t.bagId; }) : shotsOf(b.id).length;
+    return '<div class="reihe" style="flex-wrap:wrap;gap:4px 12px;min-height:44px"><span class="urteil gut">' + (t.bagId ? 'Packung angelegt' : 'In deinen Bohnen') + '</span><span class="wachs"></span>' +
+      (used ? '' : '<button class="link" data-action="tipUndo" data-id="' + esc(t.id) + '">Rückgängig</button>') + '</div>';
   }
   function viewTips() {
     var round = lastRound(), run = st.tipRun, item = function (t) {
       if (t.deleted) return undoRow(t.name + ' entfernt');
-      var b = adopted(t);
-      return '<div style="padding:12px 0">' + tipRow(t, (t.round === round ? '' : t.shop + ', ') + t.roasterNotes) + (b ? tipTaken(b) + '<button class="pille breit" data-action="nav" data-to="#/shot?bean=' + esc(b.id) + '" aria-label="Shot mit ' + esc(b.name) + ' erfassen">Shot erfassen</button>' :
+      var b = adopted(t), twin;
+      return '<div style="padding:12px 0">' + tipRow(t, (t.round === round ? '' : t.shop + ', ') + t.roasterNotes) + (b ? tipTaken(t, b) + '<button class="pille breit" data-action="nav" data-to="#/shot?bean=' + esc(b.id) + '" aria-label="Shot mit ' + esc(b.name) + ' erfassen">Shot erfassen</button>' : (twin = tipTwin(t)) ? twinCard(twin, 'bagAdopt', 'Ja, neue Packung anlegen', 'tipAdopt', 'Nein, neu übernehmen', t.id) :
         '<button class="pille breit" style="margin-top:4px" data-action="tipAdopt" data-id="' + esc(t.id) + '" aria-label="' + esc(t.name) + ' übernehmen">Übernehmen</button>') + '</div>';
     };
     var rows = withUndo('Vorschlaege', all('Vorschlaege')).sort(byTip), neu = rows.filter(function (t) { return t.round === round; }), alt = rows.filter(function (t) { return t.round !== round; }), h = '';
@@ -476,16 +488,16 @@
       foot: can('tips') ? '<button class="pille breit" data-action="tipSearch"' + (run && run.at ? ' disabled' : '') + '>Neue Sorten suchen</button>' : '' };
   }
   function viewTip(t) {
-    var b = adopted(t), proc = PROCESSES.filter(function (p) { return p[0] && p[0] === t.process; })[0];
+    var b = adopted(t), twin = b ? null : tipTwin(t), proc = PROCESSES.filter(function (p) { return p[0] && p[0] === t.process; })[0];
     var info = [['Geschmack', t.roasterNotes], ['Mischung', t.composition], ['Röstgrad', ROAST[t.roastLevel]], ['Aufbereitung', proc && proc[1]], ['Herkunft', t.origin]].filter(function (i) { return i[1]; });
-    var h = '<section class="karte"><div class="reihe kopfbild">' + pic(t, 'l') + '<div class="neben"><div class="z" style="font-size:1.625rem">' + euro(t.priceEur) + '</div><div class="klein">' + (isNum(t.weightG) ? num(t.weightG, 0) + ' g, ' : '') + 'ganze Bohne</div>' +
+    var h = (twin ? twinCard(twin, 'bagAdopt', 'Ja, neue Packung anlegen', 'tipAdopt', 'Nein, neu übernehmen', t.id) : '') + '<section class="karte"><div class="reihe kopfbild">' + pic(t, 'l') + '<div class="neben"><div class="z" style="font-size:1.625rem">' + euro(t.priceEur) + '</div><div class="klein">' + (isNum(t.weightG) ? num(t.weightG, 0) + ' g, ' : '') + 'ganze Bohne</div>' +
       (isNum(t.shipEur) ? '<div class="klein">Versand ' + euro(t.shipEur) + (isNum(t.freeFromEur) ? ', ab ' + num(t.freeFromEur, 0) + ' € frei' : '') + '</div>' : '') +
       (/^https:\/\//.test(t.infoSource) ? '<a class="link" style="display:inline-flex;align-items:center;text-decoration:none" href="' + esc(t.infoSource) + '" target="_blank" rel="noopener noreferrer">Im Shop ansehen ›</a>' : '') + '</div></div></section>' +
       '<section class="karte"><h3 class="titel">Warum diese Sorte?</h3><p style="margin-top:4px">' + esc(t.reason) + '</p></section>' +
       '<section class="karte"><h3 class="titel" style="margin-bottom:4px">Angaben der Rösterei</h3>' + info.map(function (i) { return '<div class="paar"><span>' + i[0] + '</span><span>' + esc(i[1]) + '</span></div>'; }).join('') + '<p class="klein" style="margin-top:6px">Preis und Angaben ' + ('vom ' + dayText(t.createdAt)).replace('vom Heute', 'von heute').replace('vom Gestern', 'von gestern') + '</p></section>' +
-      (b ? '<section class="karte">' + tipTaken(b) + '</section>' : '<button class="link voll" style="text-align:center" data-action="tipRemove" data-id="' + esc(t.id) + '">Nicht mein Fall, entfernen</button>');
+      (b ? '<section class="karte">' + tipTaken(t, b) + '</section>' : '<button class="link voll" style="text-align:center" data-action="tipRemove" data-id="' + esc(t.id) + '">Nicht mein Fall, entfernen</button>');
     return { title: t.name, sub: t.roaster === t.shop ? t.shop : t.roaster + ', ' + t.shop, body: h,
-      foot: b ? '<button class="pille voll breit" data-action="nav" data-to="#/shot?bean=' + esc(b.id) + '">Shot erfassen</button>' : '<button class="pille voll breit" data-action="tipAdopt" data-id="' + esc(t.id) + '">In meine Bohnen übernehmen</button>' };
+      foot: b ? '<button class="pille voll breit" data-action="nav" data-to="#/shot?bean=' + esc(b.id) + '">Shot erfassen</button>' : twin ? '' : '<button class="pille voll breit" data-action="tipAdopt" data-id="' + esc(t.id) + '">In meine Bohnen übernehmen</button>' };
   }
 
   /* ---------------- Fenster: Bohne ---------------- */
@@ -623,10 +635,10 @@
   /* ---------------- Fenster: Bohne bearbeiten ---------------- */
   function check(name, on, label, sub, extra) { return '<label class="haken"><span>' + label + (sub ? '<small>' + sub + '</small>' : '') + '</span><input type="checkbox"' + (name ? ' name="' + name + '"' : '') + (extra || '') + (on ? ' checked' : '') + '></label>'; }
   function viewBeanForm(b) {
-    var isNew = !b; b = b || { name: '', roastLevel: null };
+    var isNew = !b; if (isNew) { st.notTwin = {}; st.twinHtml = ''; } b = b || { name: '', roastLevel: null };
     var inp = function (n, ph, x) { return '<input class="eingabe" name="' + n + '" value="' + esc(b[n]) + '" placeholder="' + esc(ph || '') + '"' + (x || '') + '>'; };
     var h = '<form id="form" data-submit="saveBean" data-voll="' + ['roaster', 'origin', 'process', 'roastLevel', 'composition', 'roasterNotes', 'roasterRecipe'].filter(function (k) { return b[k]; }).join(',') + '" style="display:flex;flex-direction:column;gap:12px"><input type="hidden" name="id" value="' + esc(b.id || '') + '"><section class="karte felder">' +
-      field('Name', inp('name', 'Neunbar', ' required')) + field('Rösterei', inp('roaster', 'Elbgold', ' list="roasters"')) + '<datalist id="roasters">' + unique(all('Beans').map(function (x) { return x.roaster; })).map(function (r) { return '<option value="' + esc(r) + '">'; }).join('') + '</datalist>' +
+      field('Name', inp('name', 'Neunbar', ' required')) + field('Rösterei', inp('roaster', 'Elbgold', ' list="roasters"')) + '<datalist id="roasters">' + unique(all('Beans').map(function (x) { return x.roaster; })).map(function (r) { return '<option value="' + esc(r) + '">'; }).join('') + '</datalist>' + (isNew ? '<div id="dublette" role="status"></div>' : '') +
       field('Röstgrad', '<select class="eingabe" name="roastLevel">' + ROAST.map(function (r, i) { return opt(i || '', r || 'Keine Angabe', b.roastLevel || ''); }).join('') + '</select>') + field('Mischung', inp('composition', '80 % Arabica, 20 % Robusta')) + field('Geschmack laut Rösterei', inp('roasterNotes', 'Schokolade, Haselnuss')) + '</section>';
     if (isNew) h += '<section class="karte felder"><h3 class="titel">Packung</h3>' + field('Röstdatum', '<input class="eingabe" type="date" name="roastDate">') + field('Gewicht in g', '<input class="eingabe" type="number" inputmode="decimal" step="any" name="weightG" placeholder="250">') + '</section>';
     h += '<section class="karte liste">' + check('isDailyDriver', b.isDailyDriver, 'Hauptbohne', 'steht auf Start ganz oben') + check('inUse', b.inUse, 'Auch auf Start zeigen') + check('decaf', b.decaf, 'Entkoffeiniert') + (isNew ? '' : check('archived', b.archived, 'Archiviert', 'nicht mehr im Haus')) + '</section>';
@@ -634,6 +646,14 @@
       field('Rezept', inp('roasterRecipe', '18 g, 36 g Espresso, 27 s')) + field('Deine Notiz', '<textarea class="eingabe" name="notes" rows="3">' + esc(b.notes) + '</textarea>') + '</div></details></section>' +
       (isNew ? '' : '<button class="link rot" type="button" data-action="delBean" data-id="' + esc(b.id) + '">Bohne löschen</button>') + '</form>';
     return { title: isNew ? 'Bohne anlegen' : 'Bohne bearbeiten', sub: isNew ? '' : b.name, body: h, foot: '<button class="pille voll breit" type="submit" form="form">' + (isNew ? 'Bohne speichern' : 'Änderung speichern') + '</button>' };
+  }
+
+  function formTwin(f) { return f.id.value ? null : twinOf({ name: f.name.value, roaster: f.roaster.value, decaf: f.decaf.checked }, st.notTwin); }
+  /* Läuft beim Tippen mit. Neu gezeichnet wird nur bei einer Änderung, damit nichts unter dem Finger springt. */
+  function showTwin(f) {
+    var el = $('#dublette'); if (!el) return;
+    var twin = formTwin(f), html = twin ? twinCard(twin, 'twinYes', f.roastDate.value || f.weightG.value ? 'Ja, Packung dort anlegen' : 'Ja, vorhandene öffnen', 'twinNo', 'Nein, andere Sorte') : '';
+    if (html !== st.twinHtml) { el.innerHTML = st.twinHtml = html; }
   }
 
   /* ---------------- Fenster: Shot erfassen ---------------- */
@@ -879,9 +899,7 @@
     },
     delBean: function (d) { remove('Beans', d.id); offerUndo({ table: 'Beans', id: d.id }); go('#/beans'); },
     addBag: function (d) {
-      var date = $('#newbag-date').value;
-      put('Bags', { id: uid('bag'), beanId: d.id, roastDate: date, openedDate: today(), weightG: parseNum($('#newbag-weight').value), priceEur: parseNum($('#newbag-price').value), status: 'offen', notes: '', createdAt: new Date().toISOString() });
-      bagsOf(d.id).slice(1).forEach(function (g) { if (g.status === 'offen') put('Bags', { id: g.id, status: 'leer' }); });
+      newBag(d.id, $('#newbag-date').value, parseNum($('#newbag-weight').value), parseNum($('#newbag-price').value));
       render(); toast('Packung angelegt.');
     },
     bagEmpty: function (d) { put('Bags', { id: d.id, status: 'leer' }); render(); },
@@ -973,11 +991,33 @@
       put('Vorschlaege', { id: t.id, status: 'uebernommen', beanId: id });
       loadPics(); render();
     },
+    /* Sorte gibt es schon: nur die Packung anlegen und den Vorschlag damit verknüpfen */
+    bagAdopt: function (d) {
+      var t = get('Vorschlaege', d.id), b = get('Beans', d.bean); if (!t || !b || adopted(t)) return;
+      var id = uid('bag');
+      put('Bags', { id: id, beanId: b.id, roastDate: '', openedDate: '', weightG: t.weightG, priceEur: t.priceEur, status: 'offen', notes: '', createdAt: new Date().toISOString() }, { noSync: true });
+      put('Vorschlaege', { id: t.id, status: 'uebernommen', beanId: b.id, bagId: id });
+      render();
+    },
+    twinYes: function (d) {
+      var f = $('form[data-submit="saveBean"]'), date = f.roastDate.value, weight = parseNum(f.weightG.value), bag = date || weight !== null;
+      if (bag) { newBag(d.bean, date, weight, null); if (get('Beans', d.bean).archived) put('Beans', { id: d.bean, archived: false }); toast('Packung angelegt.'); }
+      go('#/bean/' + d.bean);
+    },
+    twinNo: function () {
+      var f = $('form[data-submit="saveBean"]'), t;
+      while ((t = formTwin(f))) st.notTwin[t.bean.id] = true;
+      $('#dublette').innerHTML = '<p class="klein">Gut, das wird eine eigene Sorte.</p>'; st.twinHtml = null; st.msg = null; showMsg();
+    },
     tipUndo: function (d) {
-      if (shotsOf(d.id).length) return render();
-      all('Vorschlaege').forEach(function (t) { if (t.beanId === d.id) put('Vorschlaege', { id: t.id, status: 'neu', beanId: '' }); });
-      bagsOf(d.id).forEach(function (g) { remove('Bags', g.id); });
-      remove('Beans', d.id); render();
+      var t = get('Vorschlaege', d.id), b = t && adopted(t); if (!b) return render();
+      if (t.bagId) { // Die Sorte gab es vorher schon, nur die Packung geht zurück
+        remove('Bags', t.bagId); put('Vorschlaege', { id: t.id, status: 'neu', beanId: '', bagId: '' }); return render();
+      }
+      if (shotsOf(b.id).length) return render();
+      all('Vorschlaege').forEach(function (x) { if (x.beanId === b.id) put('Vorschlaege', { id: x.id, status: 'neu', beanId: '', bagId: '' }); });
+      bagsOf(b.id).forEach(function (g) { remove('Bags', g.id); });
+      remove('Beans', b.id); render();
     },
     tipRemove: function (d) { remove('Vorschlaege', d.id); offerUndo({ table: 'Vorschlaege', id: d.id }); go('#/tips'); },
     tipSearch: function () {
@@ -993,6 +1033,11 @@
   function picFile(input) {
     var id = input.dataset.id, file = input.files[0]; if (!file) return;
     B.photo(id, file).then(function (key) { setPic(get('Beans', id), key); loadPics(); }, function () { st.picMsg = 'Dieses Foto ließ sich nicht öffnen. Nimm ein anderes.'; render(); });
+  }
+  /* Angebrochene Packung anlegen, die davor gilt als leer */
+  function newBag(beanId, date, weight, price) {
+    put('Bags', { id: uid('bag'), beanId: beanId, roastDate: date, openedDate: today(), weightG: weight, priceEur: price, status: 'offen', notes: '', createdAt: new Date().toISOString() });
+    bagsOf(beanId).slice(1).forEach(function (g) { if (g.status === 'offen') put('Bags', { id: g.id, status: 'leer' }); });
   }
   function offerUndo(u) {
     st.undo = u;
@@ -1012,6 +1057,10 @@
       decaf: f.decaf.checked, archived: f.archived ? f.archived.checked : false
     };
     if (!row.name) return toast('Bitte gib einen Namen an.', true);
+    if (!id && formTwin(f)) {
+      showTwin(f); $('#dublette').scrollIntoView({ block: 'center' });
+      return toast('Noch nicht gespeichert. Sag erst, ob es dieselbe Sorte ist.', true);
+    }
     // Hat die Suche ein Feld gefüllt, während das Formular offen war, darf das leere Feld es nicht löschen
     if (id) { var cur = get('Beans', id) || {}; ['roaster', 'origin', 'process', 'roastLevel', 'composition', 'roasterNotes', 'roasterRecipe'].forEach(function (k) { if ((row[k] === '' || row[k] === null) && !(f.dataset.voll || '').split(',').includes(k)) row[k] = cur[k] === undefined ? row[k] : cur[k]; }); }
     if (row.isDailyDriver) all('Beans').forEach(function (b) { if (b.id !== row.id && b.isDailyDriver) put('Beans', { id: b.id, isDailyDriver: false, inUse: true }, { noSync: true }); });
@@ -1104,7 +1153,7 @@
     if (k === 'picLink') { st.picLink = e.target.value; return; }
     updateRatio(); if (k === 'timeS') showTime(); if (k === 'firstDropS') setDrop();
   });
-  document.addEventListener('input', function (e) { if (e.target.closest('#form')) st.dirty = true; });
+  document.addEventListener('input', function (e) { var f = e.target.closest('#form'); if (f) { st.dirty = true; if (f.dataset.submit === 'saveBean') showTwin(f); } });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && document.documentElement.classList.contains('offen')) actions.closeOutside(); });
   document.addEventListener('change', function (e) {
     if (e.target.name === 'beanId') { var pb = e.target.parentNode.querySelector('[data-bild]'), nb = get('Beans', e.target.value); if (pb && nb) pb.outerHTML = pic(nb); }

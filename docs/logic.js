@@ -116,6 +116,103 @@
     return { grams: Math.round(grams), shots: Math.floor(grams / (doses.length ? doses[Math.floor(doses.length / 2)] : 18)) };
   }
 
+  /* ---------------- Dubletten beim Anlegen erkennen ---------------- */
+  /* Verglichen wird der Kern des Namens: ohne Rösterei, ohne Füllwörter („Espresso“, „Kaffee“), Tippfehler sind erlaubt. */
+
+  // Sagen nichts über die Sorte aus
+  var FILLER = words('espresso espressi espressobohnen caffe cafe kaffee coffee kaffeebohnen bohne bohnen bean beans ganze whole bio organic biologisch ' +
+    'rosterei kaffeerosterei roaster roasters roastery roasting torrefazione mischung blend der die das the il la di e und and gmbh co');
+  // Unterscheiden zwei Sorten derselben Rösterei: „House“ und „House Crema“ sind nicht dasselbe
+  var VARIANT = words('crema forte classico classic intenso gran grande bar robusta arabica dark light hell dunkel mild strong extra doppio filter lungo');
+  // Herkunft allein macht noch keine gleiche Sorte
+  var ORIGIN = words('brasil brasilien brazil athiopien ethiopia kolumbien colombia honduras guatemala peru indien india mexiko mexico costa rica nicaragua uganda kenia kenya ruanda rwanda burundi tansania tanzania sumatra indonesien salvador bolivien panama');
+  var DECAF = /^(decaf|decaff|entkoffeiniert\w*|koffeinfrei\w*|decaffeinated)$/;
+
+  function words(s) { var o = {}; s.split(' ').forEach(function (w) { o[w] = true; }); return o; }
+  function tokens(s) {
+    return String(s || '').toLowerCase().replace(/ß/g, 'ss').replace(/[äöü]/g, function (c) { return { 'ä': 'a', 'ö': 'o', 'ü': 'u' }[c]; })
+      .normalize('NFD').replace(/[\u0300-\u036f'’`´]/g, '').replace(/ae/g, 'a').replace(/oe/g, 'o').replace(/ue/g, 'u')
+      .replace(/\(\d+\)/g, ' ').split(/[^a-z0-9]+/).filter(Boolean);
+  }
+  function editDistance(a, b) {
+    var prev = [], i, j;
+    for (j = 0; j <= b.length; j++) prev[j] = j;
+    for (i = 1; i <= a.length; i++) {
+      var cur = [i];
+      for (j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  /** Gleiches Wort trotz Tippfehler. Kurze Wörter und Ziffern müssen genau stimmen. */
+  function alike(a, b) {
+    if (a === b) return true;
+    if (a.replace(/\D/g, '') !== b.replace(/\D/g, '')) return false;
+    var n = Math.min(a.length, b.length);
+    return n >= 5 && editDistance(a, b) <= (n >= 9 ? 2 : 1);
+  }
+  function brandWords(roaster) { return tokens(String(roaster || '').replace(/\(.*?\)/g, ' ')).filter(function (w) { return !FILLER[w]; }); }
+  /** Name ohne Rösterei. Auch „Schwarz Mond“ = „Schwarzmond“ und „Speicherstadtkaffee“ = „Speicherstadt“. */
+  function splitName(name, brand) {
+    var t = tokens(name), rest = [], hit = false, i;
+    var is = function (w) { return brand.some(function (b) { return VARIANT[w] ? w === b : w + 's' === b || alike(w, b) || alike(w.replace(/(kaffee|coffee|caffe)$/, ''), b); }) || (brand.length > 1 && alike(w, brand.join(''))); };
+    for (i = 0; i < t.length; i++) {
+      if (is(t[i])) { hit = true; continue; }
+      if (t[i + 1] && is(t[i] + t[i + 1])) { hit = true; i++; continue; }
+      rest.push(t[i]);
+    }
+    rest = rest.map(function (w) { return w.replace(/^(.{3,})(espresso|kaffee|coffee)$/, '$1'); });
+    return { hit: hit, decaf: rest.some(function (w) { return DECAF.test(w); }), core: rest.filter(function (w) { return !FILLER[w] && !DECAF.test(w); }) };
+  }
+  function shopUrl(u) {
+    var m = /^https?:\/\/(?:www\.)?([^?#]+)/i.exec(u || '');
+    return m && /\/products?\//.test(m[1]) ? m[1].toLowerCase().replace(/\/(de|en)(-[a-z]{2})?\//, '/').replace(/\/$/, '') : '';
+  }
+  /** Was von `big` übrig bleibt, wenn `small` darin steckt („Startupper“ in „Start upper Brazil“), sonst null. */
+  function restOf(small, big) {
+    var whole = small.join(''), i, k;
+    for (i = 0; i < big.length; i++) for (k = i + 1; k <= big.length; k++) if (alike(big.slice(i, k).join(''), whole)) return big.slice(0, i).concat(big.slice(k));
+    var extra = big.filter(function (w) { return !small.some(function (x) { return alike(w, x); }); });
+    return big.length - extra.length >= small.length ? extra : null;
+  }
+  /** 'same' = dieselbe Sorte, 'similar' = könnte dieselbe sein, '' = andere Sorte */
+  function sameBean(a, b) {
+    var url = shopUrl(a.infoSource);
+    if (url && url === shopUrl(b.infoSource)) return 'same';
+    var ba = brandWords(a.roaster), bb = brandWords(b.roaster), sellers = tokens((/\((.*?)\)/.exec(b.roaster || '') || [])[1]), brand = ba.concat(bb);
+    var na = splitName(a.name, brand), nb = splitName(b.name, brand);
+    // Rösterei: beide bekannt und verschieden → andere Sorte
+    var shared = ba.some(function (x) { return bb.some(function (y) { return alike(x, y); }); }) || (ba.length && bb.length && alike(ba.join(''), bb.join(''))) ||
+      (ba.length && ba.every(function (x) { return sellers.indexOf(x) >= 0; })) || // „Schwarzmond (roastmarket)“, eingetippt als „roastmarket“
+      (bb.length && splitName(a.name, bb).hit) || (ba.length && splitName(b.name, ba).hit);
+    if (!shared && ba.length && bb.length) return '';
+    var ca = na.core, cb = nb.core, ja = ca.join(''), jb = cb.join('');
+    if (!shared && (!ja || !jb || ca.every(function (w) { return VARIANT[w] || ORIGIN[w]; }))) return '';
+    var level = '';
+    if (!ja && !jb) level = 'same'; // Name besteht nur aus der Rösterei
+    else if (ja && jb && (alike(ja, jb) || alike(ca.slice().sort().join(''), cb.slice().sort().join('')))) level = 'same';
+    else if (shared && ja && jb) {
+      // Der eine Name steckt im anderen, und das Übrige ist kein Unterscheidungswort
+      var small = ca.length <= cb.length ? ca : cb, big = small === ca ? cb : ca;
+      var extra = restOf(small, big);
+      if (extra && small.some(function (w) { return !VARIANT[w] && !ORIGIN[w] && w.length > 2; }) &&
+        !extra.some(function (w) { return VARIANT[w] || /\d/.test(w); })) level = 'similar';
+    }
+    if (level === 'same' && !!(a.decaf || na.decaf) !== !!(b.decaf || nb.decaf)) level = 'similar';
+    return level;
+  }
+  /** Beste schon vorhandene Sorte zu einer neuen, oder null. `skip` = Ids, die Michael als andere Sorte bestätigt hat. */
+  function findTwin(bean, beans, skip) {
+    if (!tokens(bean.name).length) return null;
+    var best = null;
+    beans.forEach(function (b) {
+      if (b.deleted || b.id === bean.id || (skip && skip[b.id])) return;
+      var level = sameBean(bean, b);
+      if (level && (!best || (level === 'same' && best.level !== 'same'))) best = { bean: b, level: level };
+    });
+    return best;
+  }
+
   /* ---------------- Migration aus der alten App ---------------- */
 
   function legacyToRows(legacy, opts) {
@@ -356,7 +453,7 @@
   }
 
   var api = {
-    TABLES: TABLES, TARGET: TARGET, normalizeRow: normalizeRow, mergeServer: mergeServer, stock: stock,
+    TABLES: TABLES, TARGET: TARGET, normalizeRow: normalizeRow, mergeServer: mergeServer, stock: stock, findTwin: findTwin,
     legacyToRows: legacyToRows, secondsPerStep: secondsPerStep, suggestNext: suggestNext,
     startRecipe: startRecipe, median: median, round: round, ratioOf: ratioOf
   };

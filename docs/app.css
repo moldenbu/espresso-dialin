@@ -5,7 +5,7 @@
   --bg: #f4f7f6; --card: #fff; --line: #dde5e3; --ink: #0b0b10; --mute: #566562;
   --acc: #00a862; --acc2: #eafaf2; --acc-ink: #007a47; --acc-fill: #00804a;
   --g: #1fa55b; --y: #e3a008; --r: #d64545; --u: #8a9693; --gt: #137a42; --yt: #8a5d00; --r-ink: #c23535; --wp: #c3d0cd;
-  --s-gut: #e6f6ec; --s-acht: #fdf3dc; --s-neutral: #eef2f1;
+  --q: #b45309; --q2: #fff7e8; --s-gut: #e6f6ec; --s-acht: #fdf3dc; --s-neutral: #eef2f1;
   --tabs: calc(64px + env(safe-area-inset-bottom));
   color-scheme: light;
 }
@@ -13,7 +13,7 @@
   :root {
     --bg: #0b1416; --card: #13211f; --line: #21332f; --ink: #e9f1ef; --mute: #93a7a2;
     --acc2: #0f2a1e; --acc-ink: #2bc47d; --gt: #4cd38a; --yt: #f0b429; --r-ink: #ff7b7b; --wp: #4a625c;
-    --s-gut: #123222; --s-acht: #33260a; --s-neutral: #1c2b28;
+    --q: #f59e0b; --q2: #2b1f08; --s-gut: #123222; --s-acht: #33260a; --s-neutral: #1c2b28;
     color-scheme: dark;
   }
 }
@@ -157,6 +157,10 @@ summary .klein { font-weight: 400; } summary .z { font-size: 1.0625rem; }
 
 /* Rezept der Rösterei im Shot-Fenster */
 .rezept h3 { font-weight: 400; } .rezept p { margin-top: 4px; overflow-wrap: anywhere; }
+
+/* Offene Frage (Orange nur hier): Dublette beim Anlegen einer Sorte */
+.frage { background: var(--q2); border: 1px solid var(--q); border-radius: 18px; padding: 16px; color: var(--ink); } .frage .titel { color: var(--q); }
+.frage .pille + .pille { margin-top: 8px; } .frage .zeile { min-height: 56px; margin: 4px 0; } #dublette:empty { display: none; }
 
 /* Diagramme */
 .bild { width: 100%; height: auto; display: block; } .bild text { font-size: 11px; fill: var(--mute); font-family: Inter, sans-serif; }
