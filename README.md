@@ -105,7 +105,7 @@ Unter **Maschine und Mühle** ist **Varia VS3** mit Schrittweite **0,05** einget
 - **Shot erfassen:** Auf Start oder Shots unten auf **„Shot erfassen“**. Die Werte stehen schon drin. Uhr zusammen mit der Pumpe starten, stoppen, Geschmack und Note antippen, speichern.
 - **Neue Bohne einstellen:** Bohne öffnen, **„Dial-In starten“**. Die Empfehlung steht im Fenster, sobald du den nächsten Shot erfasst. Wenn es passt: **„Dial-In beenden, Rezept passt“**, dann wird der beste Shot dein Rezept.
 - **Startseite:** Bohne öffnen und unter „Auf der Startseite“ wählen: Hauptbohne, auch zeigen oder nicht zeigen.
-- **Shot ändern oder löschen:** Shot antippen. Gelöschtes lässt sich 10 Sekunden lang zurückholen.
+- **Shot ändern oder löschen:** Shot antippen. Gelöschtes bleibt mit „Rückgängig“ stehen, bis du die Ansicht verlässt.
 - **Neue Packung:** Bohne öffnen, „Packungen“ aufklappen.
 - Oben rechts siehst du den Stand: **„Im Sheet gespeichert“** = alles im Sheet, **„x noch offen“** = wird gleich gesendet, **„Offline“** = wird nachgeholt, sobald Netz da ist.
 - Hell und dunkel folgt der Einstellung des iPhones. Das Design folgt der Coach-Guideline.

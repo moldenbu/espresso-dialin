@@ -220,7 +220,7 @@
 
   function render() {
     stopStopwatch();
-    var prev = st.route, r = st.route = parseRoute();
+    var prev = st.route, r = st.route = parseRoute(); keepUndo(r);
     var root = document.documentElement;
     if (TABS[r.name]) {
       root.classList.remove('offen'); $('#blatt').innerHTML = ''; st.from = null; st.picUndo = null;
@@ -292,7 +292,12 @@
   function byNew(a, b) { return a.createdAt < b.createdAt ? 1 : -1; }
   function runningSessions() { return all('Sessions').filter(function (s) { return s.status === 'offen' && get('Beans', s.beanId); }); }
   function shotsOfSession(id) { return all('Shots').filter(function (x) { return x.sessionId === id; }).sort(byNew); }
-  /* Gelöschtes bleibt 10 s an seinem Platz stehen, damit man es zurückholen kann */
+  /* Gelöschtes bleibt ohne Zeitlimit an seinem Platz stehen, bis man die Ansicht verlässt */
+  function keepUndo(r) {
+    var u = st.undo; if (!u) return;
+    var tab = !!TABS[r.name], key = r.name + '|' + (r.id || '');
+    if (!u.at) { u.at = key; u.tab = tab; } else if (u.at !== key && (tab || (!u.tab && r.name === 'bean'))) st.undo = null;
+  }
   function withUndo(t, rows) { var u = st.undo; if (!u || u.table !== t) return rows; var r = db[t].find(function (x) { return x.id === u.id && x.deleted; }); return r ? rows.concat([r]) : rows; }
   function undoRow(text) { return '<div class="zeile"><span class="wachs">' + esc(text) + '</span><button class="pille" data-action="undo">Rückgängig</button></div>'; }
 
@@ -717,7 +722,7 @@
         (g === ag && s ? '<p class="klein" style="margin-top:12px">Ein Schritt ändert die Zeit um etwa ' + num(s, 1) + ' Sekunden, gelernt aus deinen Shots.</p>' : '') + '<button class="link" data-action="saveEquipment">Mühle speichern ›</button></div></details>';
     }).join('') + check('', settings.smallerIsFiner, 'Kleinere Zahl ist feiner', 'bei der Varia VS3 an', ' data-change="finer"') + check('', settings.showTemp, 'Temperatur erfassen', '', ' data-change="showTemp"') +
       '<button class="link voll" data-action="addMachine">Weitere Maschine anlegen ›</button><button class="link voll" data-action="addGrinder">Weitere Mühle anlegen ›</button></section>';
-    h += head('Zielwerte') + '<section class="karte liste"><div class="zeile"><span class="wachs">' + row2('Zeit', 'ab dem ersten Tropfen').replace(/^<span>|<\/span>$/g, '') + '</span><span class="z" style="font-size:17px">' + L.TARGET.tMin + '–' + L.TARGET.tMax + ' s</span></div><div class="zeile"><span class="wachs">' + row2('Bohnenmenge', 'Grenzen beim Einstellen').replace(/^<span>|<\/span>$/g, '') + '</span><span class="z" style="font-size:17px">17–18 g</span></div></section>';
+    h += head('Zielwerte') + '<section class="karte liste"><div class="zeile"><span class="wachs">' + row2('Zeit', 'ab dem ersten Tropfen').replace(/^<span>|<\/span>$/g, '') + '</span><span class="z" style="font-size:1.0625rem">' + L.TARGET.tMin + '–' + L.TARGET.tMax + ' s</span></div><div class="zeile"><span class="wachs">' + row2('Bohnenmenge', 'Grenzen beim Einstellen').replace(/^<span>|<\/span>$/g, '') + '</span><span class="z" style="font-size:1.0625rem">17–18 g</span></div></section>';
     h += head('Daten') + '<section class="karte liste"><details' + (configured() ? '' : ' open') + '><summary>' + row2('Google Sheet', (configured() ? (settings.lastSync ? 'Zuletzt gespeichert ' + dayText(new Date(settings.lastSync).toISOString()).replace('Heute', 'heute').replace('Gestern', 'gestern') + ' um ' + clock(settings.lastSync) + ' Uhr' : 'Verbunden, noch nichts gespeichert') : 'Noch nicht verbunden') + (outbox.length ? ', ' + outbox.length + ' offen' : '')) + '</summary><div class="innen">' +
       field('Adresse der Web-App, endet auf /exec', '<input id="set-url" class="eingabe" type="url" value="' + esc(settings.apiUrl || '') + '" placeholder="https://script.google.com/macros/s/…/exec">') + field('API-Token', '<input id="set-token" class="eingabe" type="password" value="' + esc(settings.token || '') + '" autocomplete="off">') +
       '<button class="link voll" data-action="saveConn">Verbindung speichern ›</button>' + (configured() ? '<button class="link voll trenn" data-action="syncNow">Jetzt abgleichen ›</button>' : '') + '</div></details>' +
@@ -737,7 +742,7 @@
     listSort: function (d) { st.listSort = d.v; render(); },
     useGrind: function (d) { var el = $('form[data-submit="saveShot"]').grind; el.value = comma(Number(d.v), Math.max(1, (String(d.v).split('.')[1] || '').length)); st.dirty = true; updateRatio(); },
     undo: function () {
-      var u = st.undo; if (!u) return; st.undo = null; clearTimeout(st.undoTimer);
+      var u = st.undo; if (!u) return; st.undo = null;
       put(u.table, { id: u.id, deleted: false });
       if (u.refBean && get('Beans', u.refBean)) put('Beans', { id: u.refBean, referenceShotId: u.id });
       render();
@@ -869,8 +874,7 @@
     B.photo(id, file).then(function (key) { setPic(get('Beans', id), key); loadPics(); }, function () { st.picMsg = 'Dieses Foto ließ sich nicht öffnen. Nimm ein anderes.'; render(); });
   }
   function offerUndo(u) {
-    st.undo = u; clearTimeout(st.undoTimer);
-    st.undoTimer = setTimeout(function () { st.undo = null; if (!isFormRoute() && !typing()) render(); }, 10000);
+    st.undo = u;
   }
   function download(name, content, type) {
     var url = URL.createObjectURL(new Blob([content], { type: type + ';charset=utf-8' }));
@@ -1001,7 +1005,22 @@
   window.addEventListener('online', function () { syncNow(); });
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') syncNow(); });
 
+  /* ---------------- Textgröße des iPhones ---------------- */
+  /* Alle Größen stehen in rem. Die iPhone-Schrift „Body“ hat normal 17 px, daraus ergibt sich der Faktor (100 bis 200 %). */
+  function textSize() {
+    var f = 1, root = document.documentElement;
+    if (navigator.maxTouchPoints > 0 && window.CSS && CSS.supports('font', '-apple-system-body')) {
+      var t = document.createElement('span'); t.style.cssText = 'font:-apple-system-body;position:absolute;visibility:hidden'; document.body.appendChild(t);
+      f = Math.max(1, Math.min(2, (parseFloat(getComputedStyle(t).fontSize) || 17) / 17)); t.remove();
+    }
+    root.style.fontSize = f === 1 ? '' : f * 100 + '%';
+    root.classList.toggle('weit', window.innerWidth / (parseFloat(getComputedStyle(root).fontSize) / 16) < 280);
+  }
+  window.addEventListener('resize', textSize);
+  document.addEventListener('visibilitychange', textSize);
+
   /* ---------------- Start ---------------- */
+  textSize();
   load(); loadSearch();
   render();
   B.init(api, refreshPics).then(loadPics);
