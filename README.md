@@ -140,3 +140,17 @@ Einmalig einrichten (Rechner, etwa 5 Minuten):
 5. Auf dem iPhone die App ganz schließen und neu öffnen, dann in den Einstellungen bei der Google-Sheet-Verbindung einmal **„Verbindung speichern“** antippen. Damit gehen auch die Werte ins Sheet, die bisher nur auf dem iPhone lagen.
 
 **Wiederherstellen:** Backup in Drive öffnen und die betroffenen Zeilen ins Sheet „Espresso DB“ kopieren. Dabei in der Spalte `updatedAt` einen höheren Wert als bisher eintragen, sonst überschreibt die App die Zeilen wieder.
+
+## Wöchentliche Prüfung auf neue Sorten (29.12.2026)
+
+Das Script prüft jeden Sonntag zwischen 18 und 19 Uhr, ob neue Sorten ohne Infoquelle im Sheet stehen. Nur dann kommt eine E-Mail an dich, jede Sorte wird einmal gemeldet. Die Prüfung läuft bei Google und verbraucht keine Claude-Usage. Auf die E-Mail hin schreibst du Claude im Projekt „Neue Sorten ergänzen“.
+
+Einmalig einrichten (Rechner, etwa 3 Minuten):
+
+1. Sheet „Espresso DB“ öffnen → **Erweiterungen → Apps Script**.
+2. Den alten Code komplett löschen, den neuen aus [`backend/Code.gs`](https://github.com/moldenbu/espresso-dialin/blob/main/backend/Code.gs) einfügen, speichern.
+3. Oben im Auswahlfeld **`setupBeanCheck`** wählen → **„Ausführen“** → Berechtigungen bestätigen (alle Häkchen setzen, neu ist das Senden von E-Mails). Im Protokoll steht danach **„Wöchentliche Prüfung ist eingerichtet.“**
+
+Schritt 3 gleich nach dem Einfügen machen: Bis zur Bestätigung kann auch das nächtliche Backup an der neuen Berechtigung scheitern. Neu bereitstellen ist nicht nötig, in der App ändert sich nichts.
+
+Anderer Zeitpunkt: oben im Code `BEAN_CHECK_DAY` und `BEAN_CHECK_HOUR` ändern, speichern und `setupBeanCheck` erneut ausführen.

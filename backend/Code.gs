@@ -48,6 +48,10 @@ var BACKUP_PREFIX = 'Espresso DB Backup ';
 var BACKUP_HOUR = 3;        // zwischen 3 und 4 Uhr
 var BACKUP_KEEP_DAYS = 30;  // danach bleibt nur das Backup vom Monatsersten
 
+// Wöchentliche Prüfung auf neue Sorten (zwischen 18 und 19 Uhr)
+var BEAN_CHECK_DAY = 'SUNDAY';
+var BEAN_CHECK_HOUR = 18;
+
 /* ------------------------------------------------------------------ */
 /* Einrichtung                                                          */
 /* ------------------------------------------------------------------ */
@@ -357,4 +361,57 @@ function pruneBackups_(folder) {
     var m = /^Espresso DB Backup (\d{4}-\d{2}-(\d{2})) \d{4}$/.exec(f.getName());
     if (m && m[1] < limit && m[2] !== '01') f.setTrashed(true);
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Wöchentliche Prüfung: Gibt es neue Sorten ohne Infoquelle, kommt     */
+/* eine E-Mail an dich selbst, sonst passiert nichts. Jede Sorte wird   */
+/* nur einmal gemeldet. Einmal `setupBeanCheck` ausführen.              */
+/* ------------------------------------------------------------------ */
+
+/** Einmal ausführen: richtet den wöchentlichen Lauf ein und prüft sofort einmal. */
+function setupBeanCheck() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'weeklyBeanCheck') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('weeklyBeanCheck').timeBased().onWeekDay(ScriptApp.WeekDay[BEAN_CHECK_DAY])
+    .atHour(BEAN_CHECK_HOUR).inTimezone('Europe/Berlin').create();
+  Logger.log('Wöchentliche Prüfung ist eingerichtet.');
+  weeklyBeanCheck();
+}
+
+function weeklyBeanCheck() {
+  var props = PropertiesService.getScriptProperties();
+  var reported = JSON.parse(props.getProperty('BEANS_REPORTED') || '[]');
+  var open = beansWithoutSource_(readTable_(SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Beans')));
+  var fresh = open.filter(function (b) { return reported.indexOf(String(b.id)) === -1; });
+  if (!fresh.length) { Logger.log('Keine neuen Sorten.'); return; }
+
+  var mail = beanMail_(fresh);
+  MailApp.sendEmail(Session.getEffectiveUser().getEmail(), mail.subject, mail.body, { name: 'Espresso DB' });
+  // Erst nach dem Senden merken. Sorten, die inzwischen eine Quelle haben, fallen aus der Liste.
+  props.setProperty('BEANS_REPORTED', JSON.stringify(open.map(function (b) { return String(b.id); })));
+  Logger.log('E-Mail gesendet, neue Sorten: ' + fresh.length);
+}
+
+/** Sorten mit „legacy_“ stammen aus dem alten Import und wurden am 18.12.2026 schon recherchiert. */
+function beansWithoutSource_(beans) {
+  return beans.filter(function (b) {
+    return !b.deleted && !b.archived && String(b.name || '').trim() &&
+      !String(b.infoSource || '').trim() && String(b.id).indexOf('legacy_') !== 0;
+  });
+}
+
+function beanMail_(beans) {
+  var one = beans.length === 1;
+  return {
+    subject: one ? 'Neue Sorte ohne Infos' : beans.length + ' neue Sorten ohne Infos',
+    body: (one ? 'Bei dieser Sorte fehlen' : 'Bei diesen Sorten fehlen') + ' noch Angaben vom Röster:\n\n' +
+      beans.map(function (b) {
+        var roaster = String(b.roaster || '').trim();
+        return '- ' + String(b.name).trim() + (roaster ? ' (' + roaster + ')' : '');
+      }).join('\n') +
+      '\n\nSchreib Claude im Projekt Kaffeedatenbank: „Neue Sorten ergänzen“. ' +
+      'Dann sucht Claude online und trägt die Angaben ein.\n'
+  };
 }
