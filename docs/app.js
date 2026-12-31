@@ -897,13 +897,16 @@
       .replace(/\b1\s*:\s*(\d+(?:[.,]\d+)?)\s*(?:–|-|bis)\s*(?:1\s*:\s*)?(\d+(?:[.,]\d+)?)/g, '1 zu $1 bis $2').replace(/\b1\s*:\s*(\d)/g, '1 zu $1');
   }
   /* Rezept zur Sorte, ganz oben beim nächsten Shot. Weicht es von den festen Zielen ab, nennt ein Satz, was weiter gilt. */
-  function recipeCard(b) {
+  function recipeCard(b, small) {
     var raw = String(b.roasterRecipe || '').trim(); if (!raw) return '';
     var src = recipeSource(raw), text = recipeText(src.text), T = L.TARGET, keep = [];
     var d = /(\d+(?:[.,]\d+)?)(?:\s*(?:–|-|bis)\s*(\d+(?:[.,]\d+)?))?\s*g(?![a-zäöü])(?!\s*Espresso)/i.exec(text);
     if (d && (parseNum(d[1]) > L.DOSE.max || parseNum(d[2] || d[1]) < L.DOSE.min)) keep.push(doseRange() + ' Bohnen');
     if (/\d\s*(s|sek\.?|sekunden)(?![a-zäöü])/i.test(text)) keep.push(T.tMin + ' bis ' + T.tMax + ' s ab dem ersten Tropfen');
-    return '<section class="karte rezept"><h3 class="klein">' + esc(src.label) + '</h3><p class="z ' + (text.length > 70 ? 'titel' : 'aussage') + '">' + esc(text) + '</p>' + (keep.length ? '<p class="klein">Für dich gilt weiter: ' + keep.join(' und ') + '.</p>' : '') + '</section>';
+    var rule = keep.length ? '<p class="klein">Für dich gilt weiter: ' + keep.join(' und ') + '.</p>' : '';
+    // Läuft schon eine Empfehlung, steht das Rezept klein in ihrer Karte, damit die Uhr ohne Scrollen erreichbar bleibt
+    if (small) return { line: '<p class="klein zweizeilig" style="margin-top:4px">' + esc(src.label + ': ' + text) + '</p>', more: (text.length > 60 ? '<p class="klein">' + esc(src.label + ': ' + text) + '</p>' : '') + rule };
+    return '<section class="karte rezept"><h3 class="klein">' + esc(src.label) + '</h3><p class="z ' + (text.length > 70 ? 'titel' : 'aussage') + '">' + esc(text) + '</p>' + rule + '</section>';
   }
   function viewShot(q, ed) {
     var beans = all('Beans').filter(function (b) { return !b.archived; }).sort(function (a, b) { return (b.isDailyDriver - a.isDailyDriver) || a.name.localeCompare(b.name, 'de'); });
@@ -942,14 +945,14 @@
       flavors: String(ed.flavors || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean) });
     var bag = (ed && get('Bags', ed.bagId)) || currentBag(bean.id), bags = bagsOf(bean.id), rating = ed && ed.rating ? ed.rating : 0;
 
-    var h = '<form id="form" data-submit="saveShot" style="display:flex;flex-direction:column;gap:12px" novalidate>' + (ed ? '' : recipeCard(bean));
+    var h = '<form id="form" data-submit="saveShot" style="display:flex;flex-direction:column;gap:12px" novalidate>' + (ed || sugg ? '' : recipeCard(bean)), rez = sugg && recipeCard(bean, true) || { line: '', more: '' };
     if (sugg) {
       var a = advice(sugg, lastSess, v), g0 = lastSess.grind, g1 = sugg.next.grind, d0 = lastSess.doseIn, d1 = sugg.next.doseIn, byDose = !!sugg.lever && d0 !== d1;
-      h += '<section class="rat"><div class="klein">Empfehlung für diesen Shot</div><div class="z aussage" style="margin:2px 0 4px">' + esc(a.title) + '</div><p>' + esc(a.why) + '</p>' + (manualGrind ? '<p>Eingetragen ist ' + gr(bean.nextGrind) + ', weil du das vorgemerkt hattest.</p>' : '') +
+      h += '<section class="rat"><div class="klein">Empfehlung für diesen Shot</div><div class="z aussage" style="margin:2px 0 4px">' + esc(a.title) + '</div><p>' + esc(a.why) + '</p>' + rez.line + (manualGrind ? '<p>Eingetragen ist ' + gr(bean.nextGrind) + ', weil du das vorgemerkt hattest.</p>' : '') +
         ((g0 !== g1 || byDose) && isNum(g0) ? '<div class="wahl" role="group" aria-label="' + (byDose ? 'Mahlgrad und Bohnen' : 'Mahlgrad') + ' wählen">' + [[g1, d1, 'empfohlen'], [g0, d0, 'wie zuletzt']].map(function (o) {
           var on = v.grind === o[0] && (!byDose || v.doseIn === o[1]);
           return '<button type="button" data-action="useGrind" data-v="' + o[0] + '"' + (byDose ? ' data-dose="' + o[1] + '"' : '') + ' aria-pressed="' + on + '"' + (on ? ' class="on"' : '') + '>' + (byDose && g0 === g1 ? num(o[1], 1) + ' g' : gr(o[0])) + ' ' + o[2] + '</button>'; }).join('') + '</div>' : '') +
-        (a.more.length ? '<details><summary><span>Genauer</span></summary>' + a.more.map(function (r) { return '<p class="klein">' + esc(r) + '</p>'; }).join('') + '</details>' : '') + '</section>';
+        (a.more.length || rez.more ? '<details><summary><span>Genauer</span></summary>' + a.more.map(function (r) { return '<p class="klein">' + esc(r) + '</p>'; }).join('') + rez.more + '</details>' : '') + '</section>';
     } else if (planned || start) {
       h += '<section class="rat"><div class="klein">Startrezept für diesen Shot</div><div class="z aussage" style="margin:2px 0 4px">Mahlgrad ' + gr(v.grind) + ', ' + num(v.doseIn, 1) + ' g, ' + num(v.yieldOut, 1) + ' g Espresso</div><p>' +
         (planned ? 'Das ist für diese Bohne geplant und schon eingetragen.' : (start.similar ? 'Abgeleitet aus ähnlichen Bohnen: ' : 'Abgeleitet aus deinen gut bewerteten Bohnen: ') + esc(start.basedOn.slice(0, 3).join(', ')) + (start.basedOn.length > 3 ? ' und ' + (start.basedOn.length - 3) + ' weitere' : '') + '.') + '</p></section>';
@@ -1009,6 +1012,9 @@
     st.dirty = true; f.timeS.value = '0,0';
     st.sw = setInterval(function () { f.timeS.value = comma((performance.now() - t0) / 1000, 1); showTime(); }, 100);
     showTime();
+    // Uhr und Skala ganz ins Bild holen, falls ein Teil verdeckt ist
+    var card = $('#sw-btn').closest('.karte'), box = card.closest('.inhalt').getBoundingClientRect(), c = card.getBoundingClientRect();
+    if (c.bottom > box.bottom || c.top < box.top) card.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { if (st.sw) st.wake = w; else w.release(); }).catch(function () {});
   }
   function stopStopwatch() {
