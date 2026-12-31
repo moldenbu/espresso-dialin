@@ -674,8 +674,15 @@
     var more = sugg.reasons.slice(1), mid = more.filter(function (r) { return /^Bei .+ lief es zu schnell, bei /.test(r); })[0], stay = more.filter(function (r) { return /deshalb bleibt es hier/.test(r); })[0];
     if (mid) { more = [why].concat(more.filter(function (r) { return r !== mid && !/deshalb gleich auf/.test(r); })); why = mid.replace(/, deshalb .*$/, '.'); }
     else if (stay) { more = more.filter(function (r) { return r !== stay; }); why = 'Die Zeit passt, und einen Schritt ' + (bal > 0 ? 'gröber lief es schon zu schnell.' : 'feiner lief es schon zu langsam.'); }
+    // Bohnenmenge als zweiter Hebel, siehe doseLever in logic.js
+    if (sugg.lever) {
+      var g = gr(sugg.next.grind), d = num(sugg.next.doseIn, 1) + ' g Bohnen';
+      if (dd) title = n ? 'Mahlgrad ' + g + ' mit ' + d : d + ', Mahlgrad bleibt ' + g;
+      why = sugg.lever.why; more = sugg.reasons.slice(1);
+    }
     return { title: title, why: why, more: more };
   }
+  function doseRange() { return num(L.DOSE.min, 1) + ' bis ' + num(L.DOSE.max, 1) + ' g'; }
   function comma(v, d) { return v.toFixed(d).replace('.', ','); }
   function stepper(label, sub, name, val, step, dec, extra) {
     if (isNum(val)) { var own = (String(L.round(val, 2)).split('.')[1] || '').length; dec = Math.max(dec, own); }
@@ -707,7 +714,7 @@
     var raw = String(b.roasterRecipe || '').trim(); if (!raw) return '';
     var src = recipeSource(raw), text = recipeText(src.text), T = L.TARGET, keep = [];
     var d = /(\d+(?:[.,]\d+)?)(?:\s*(?:–|-|bis)\s*(\d+(?:[.,]\d+)?))?\s*g(?![a-zäöü])(?!\s*Espresso)/i.exec(text);
-    if (d && (parseNum(d[1]) > 18 || parseNum(d[2] || d[1]) < 17)) keep.push('17 bis 18 g Bohnen');
+    if (d && (parseNum(d[1]) > L.DOSE.max || parseNum(d[2] || d[1]) < L.DOSE.min)) keep.push(doseRange() + ' Bohnen');
     if (/\d\s*(s|sek\.?|sekunden)(?![a-zäöü])/i.test(text)) keep.push(T.tMin + ' bis ' + T.tMax + ' s ab dem ersten Tropfen');
     return '<section class="karte rezept"><h3 class="klein">' + esc(src.label) + '</h3><p class="z ' + (text.length > 70 ? 'titel' : 'aussage') + '">' + esc(text) + '</p>' + (keep.length ? '<p class="klein">Für dich gilt weiter: ' + keep.join(' und ') + '.</p>' : '') + '</section>';
   }
@@ -739,7 +746,7 @@
     if (ed) Object.assign(v, { grind: ed.grind, timeS: ed.timeS, tempC: ed.tempC, drink: ed.drink || '', milkMl: ed.milkMl });
     if (sugg) Object.assign(v, { doseIn: sugg.next.doseIn, grind: sugg.next.grind, yieldOut: sugg.next.yieldOut, tempC: isNum(sugg.next.tempC) ? sugg.next.tempC : v.tempC });
     var manualGrind = sugg && isNum(bean.nextGrind) && bean.nextGrind !== sugg.next.grind;
-    if (manualGrind) v.grind = bean.nextGrind;
+    if (manualGrind) { v.grind = bean.nextGrind; if (sugg.lever) v.doseIn = lastSess.doseIn; }
     st.form = { beanId: bean.id, sessionId: sess ? sess.id : '', balance: null, body: null, sweetness: null, flavors: [], drink: v.drink };
     // Vorlauf dieses Shots: vorgegeben aus der Maschine, beim Bearbeiten der gespeicherte Wert. preset gilt, wenn das Feld leer ist.
     st.form.preset = ed && imported(ed) ? null : firstDrop() || 0;
@@ -750,16 +757,18 @@
 
     var h = '<form id="form" data-submit="saveShot" style="display:flex;flex-direction:column;gap:12px" novalidate>' + (ed ? '' : recipeCard(bean));
     if (sugg) {
-      var a = advice(sugg, lastSess, v), g0 = lastSess.grind, g1 = sugg.next.grind;
+      var a = advice(sugg, lastSess, v), g0 = lastSess.grind, g1 = sugg.next.grind, d0 = lastSess.doseIn, d1 = sugg.next.doseIn, byDose = !!sugg.lever && d0 !== d1;
       h += '<section class="rat"><div class="klein">Empfehlung für diesen Shot</div><div class="z aussage" style="margin:2px 0 4px">' + esc(a.title) + '</div><p>' + esc(a.why) + '</p>' + (manualGrind ? '<p>Eingetragen ist ' + gr(bean.nextGrind) + ', weil du das vorgemerkt hattest.</p>' : '') +
-        (g0 !== g1 && isNum(g0) ? '<div class="wahl" role="group" aria-label="Mahlgrad wählen">' + [[g1, 'empfohlen'], [g0, 'wie zuletzt']].map(function (o) { return '<button type="button" data-action="useGrind" data-v="' + o[0] + '" aria-pressed="' + (v.grind === o[0]) + '"' + (v.grind === o[0] ? ' class="on"' : '') + '>' + gr(o[0]) + ' ' + o[1] + '</button>'; }).join('') + '</div>' : '') +
+        ((g0 !== g1 || byDose) && isNum(g0) ? '<div class="wahl" role="group" aria-label="' + (byDose ? 'Mahlgrad und Bohnen' : 'Mahlgrad') + ' wählen">' + [[g1, d1, 'empfohlen'], [g0, d0, 'wie zuletzt']].map(function (o) {
+          var on = v.grind === o[0] && (!byDose || v.doseIn === o[1]);
+          return '<button type="button" data-action="useGrind" data-v="' + o[0] + '"' + (byDose ? ' data-dose="' + o[1] + '"' : '') + ' aria-pressed="' + on + '"' + (on ? ' class="on"' : '') + '>' + (byDose && g0 === g1 ? num(o[1], 1) + ' g' : gr(o[0])) + ' ' + o[2] + '</button>'; }).join('') + '</div>' : '') +
         (a.more.length ? '<details><summary><span>Genauer</span></summary>' + a.more.map(function (r) { return '<p class="klein">' + esc(r) + '</p>'; }).join('') + '</details>' : '') + '</section>';
     } else if (planned || start) {
       h += '<section class="rat"><div class="klein">Startrezept für diesen Shot</div><div class="z aussage" style="margin:2px 0 4px">Mahlgrad ' + gr(v.grind) + ', ' + num(v.doseIn, 1) + ' g, ' + num(v.yieldOut, 1) + ' g Espresso</div><p>' +
         (planned ? 'Das ist für diese Bohne geplant und schon eingetragen.' : (start.similar ? 'Abgeleitet aus ähnlichen Bohnen: ' : 'Abgeleitet aus deinen gut bewerteten Bohnen: ') + esc(start.basedOn.slice(0, 3).join(', ')) + (start.basedOn.length > 3 ? ' und ' + (start.basedOn.length - 3) + ' weitere' : '') + '.') + '</p></section>';
     }
     h += '<section class="karte eng"><label class="bohnenwahl">' + pic(bean) + '<span class="fett">Bohne</span><select name="beanId"' + (ed ? '' : ' data-change="shotBean"') + '>' + beans.map(function (b) { return opt(b.id, b.name, bean.id); }).join('') + '</select>' + ARROW + '</label>' +
-      stepper('Mahlgrad', settings.smallerIsFiner ? 'kleiner ist feiner' : 'größer ist feiner', 'grind', v.grind, grindStep(), 1) + stepper('Bohnen', '17 bis 18 g', 'doseIn', v.doseIn, 0.1, 1) + stepper('Espresso', '', 'yieldOut', v.yieldOut, 0.5, 1, ' id="ratio"') +
+      stepper('Mahlgrad', settings.smallerIsFiner ? 'kleiner ist feiner' : 'größer ist feiner', 'grind', v.grind, grindStep(), 1) + stepper('Bohnen', doseRange(), 'doseIn', v.doseIn, 0.1, 1) + stepper('Espresso', '', 'yieldOut', v.yieldOut, 0.5, 1, ' id="ratio"') +
       (settings.showTemp ? stepper('Temperatur', 'in °C', 'tempC', v.tempC, 0.5, 1) : '') + '</section>';
     h += '<section class="karte"><div class="reihe"><div class="wachs"><div class="klein" id="sw-name"></div><div class="z gross" id="sw-live">–</div></div><button type="button" id="sw-btn" class="pille" data-action="stopwatch">Uhr starten</button></div>' +
       '<div id="sw-skala">' + scale(null, 'sw-mark') + '</div><p class="klein" id="sw-phase" style="margin-top:8px" role="status"></p>' +
@@ -783,7 +792,7 @@
     var f = $('form[data-submit="saveShot"]'); if (!f) return;
     var d = parseNum(f.doseIn.value), y = parseNum(f.yieldOut.value), g = parseNum(f.grind.value), r = parseNum(f.rating.value), ml = parseNum(f.milkMl.value);
     $('#ratio').textContent = d && y ? 'Verhältnis 1 zu ' + num(y / d, 1) : 'in g';
-    document.querySelectorAll('[data-action="useGrind"]').forEach(function (b) { press(b, Number(b.dataset.v) === g); });
+    document.querySelectorAll('[data-action="useGrind"]').forEach(function (b) { press(b, Number(b.dataset.v) === g && (!b.dataset.dose || Number(b.dataset.dose) === d)); });
     var hit = false; document.querySelectorAll('#noten button').forEach(function (b) { var on = Number(b.dataset.v) === r; hit = hit || on; press(b, on); });
     $('#rating-out').textContent = r > 0 && !hit ? ': ' + num(r, 1) : '';
     $('#ml').textContent = ml ? ', ' + num(ml, 0) + ' ml' : '';
@@ -835,7 +844,7 @@
         (g === ag && s ? '<p class="klein" style="margin-top:12px">Ein Schritt ändert die Zeit um etwa ' + num(s, 1) + ' Sekunden, gelernt aus deinen Shots.</p>' : '') + '<button class="link" data-action="saveEquipment">Mühle speichern ›</button></div></details>';
     }).join('') + check('', settings.smallerIsFiner, 'Kleinere Zahl ist feiner', 'bei der Varia VS3 an', ' data-change="finer"') + check('', settings.showTemp, 'Temperatur erfassen', '', ' data-change="showTemp"') +
       '<button class="link voll" data-action="addMachine">Weitere Maschine anlegen ›</button><button class="link voll" data-action="addGrinder">Weitere Mühle anlegen ›</button></section>';
-    h += head('Zielwerte') + '<section class="karte liste"><div class="zeile"><span class="wachs">' + row2('Zeit', 'ab dem ersten Tropfen').replace(/^<span>|<\/span>$/g, '') + '</span><span class="z" style="font-size:1.0625rem">' + L.TARGET.tMin + '–' + L.TARGET.tMax + ' s</span></div><div class="zeile"><span class="wachs">' + row2('Bohnenmenge', 'Grenzen beim Einstellen').replace(/^<span>|<\/span>$/g, '') + '</span><span class="z" style="font-size:1.0625rem">17–18 g</span></div></section>';
+    h += head('Zielwerte') + '<section class="karte liste"><div class="zeile"><span class="wachs">' + row2('Zeit', 'ab dem ersten Tropfen').replace(/^<span>|<\/span>$/g, '') + '</span><span class="z" style="font-size:1.0625rem">' + L.TARGET.tMin + '–' + L.TARGET.tMax + ' s</span></div><div class="zeile"><span class="wachs">' + row2('Bohnenmenge', 'Grenzen beim Einstellen').replace(/^<span>|<\/span>$/g, '') + '</span><span class="z" style="font-size:1.0625rem">' + num(L.DOSE.min, 1) + '–' + num(L.DOSE.max, 1) + ' g</span></div></section>';
     h += head('Daten') + '<section class="karte liste"><details' + (configured() ? '' : ' open') + '><summary>' + row2('Google Sheet', (configured() ? (settings.lastSync ? 'Zuletzt gespeichert ' + dayText(new Date(settings.lastSync).toISOString()).replace('Heute', 'heute').replace('Gestern', 'gestern') + ' um ' + clock(settings.lastSync) + ' Uhr' : 'Verbunden, noch nichts gespeichert') : 'Noch nicht verbunden') + (outbox.length ? ', ' + outbox.length + ' offen' : '')) + '</summary><div class="innen">' +
       field('Adresse der Web-App, endet auf /exec', '<input id="set-url" class="eingabe" type="url" value="' + esc(settings.apiUrl || '') + '" placeholder="https://script.google.com/macros/s/…/exec">') + field('API-Token', '<input id="set-token" class="eingabe" type="password" value="' + esc(settings.token || '') + '" autocomplete="off">') +
       '<button class="link voll" data-action="saveConn">Verbindung speichern ›</button>' + (configured() ? '<button class="link voll trenn" data-action="syncNow">Jetzt abgleichen ›</button>' : '') + '</div></details>' +
@@ -853,7 +862,7 @@
     closeOutside: function () { if (!st.dirty && !st.sw) go(st.back || '#/'); else toast('Du hast noch nicht gespeichert. Zum Verwerfen oben rechts schließen.', true); },
     chartSel: function (d) { var i = Number(d.i); if (i < 0) return; st.sel = i; $('#verlauf').innerHTML = chart(get('Beans', st.route.id)); },
     listSort: function (d) { st.listSort = d.v; render(); },
-    useGrind: function (d) { var el = $('form[data-submit="saveShot"]').grind; el.value = comma(Number(d.v), Math.max(1, (String(d.v).split('.')[1] || '').length)); st.dirty = true; updateRatio(); },
+    useGrind: function (d) { var f = $('form[data-submit="saveShot"]'), el = f.grind; if (d.dose) f.doseIn.value = comma(Number(d.dose), 1); el.value = comma(Number(d.v), Math.max(1, (String(d.v).split('.')[1] || '').length)); st.dirty = true; updateRatio(); },
     undo: function () {
       var u = st.undo; if (!u) return; st.undo = null;
       put(u.table, { id: u.id, deleted: false });
@@ -870,7 +879,7 @@
       var f = $('form[data-submit="saveShot"]'); var el = f[d.f];
       var cur = parseNum(el.value); if (cur === null) cur = d.f === 'timeS' ? L.TARGET.tMin + (st.form.pre || 0) - Number(d.d) : d.f === 'firstDropS' ? (firstDrop() || 0) - Number(d.d) : 0;
       var nv = Math.max(0, cur + Number(d.d));
-      if (d.f === 'doseIn') nv = Math.min(18, Math.max(17, nv));
+      if (d.f === 'doseIn') nv = Math.min(L.DOSE.max, Math.max(L.DOSE.min, nv));
       if (d.f === 'rating') nv = Math.min(10, nv);
       var dec = Math.max(Number(d.p), (String(L.round(nv, 2)).split('.')[1] || '').length);
       el.value = comma(nv, dec);

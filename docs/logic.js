@@ -13,6 +13,8 @@
 
   // Zielkorridor für die Bezugszeit
   var TARGET = { tMin: 25, tMax: 32, tMid: 28.5 };
+  // Erlaubte Bohnenmenge. secPerG ist eine Annahme für den ersten Versuch, danach zählen die gemessenen Zeiten.
+  var DOSE = { min: 17.5, max: 18.5, secPerG: 8 };
 
   function round(n, d) { var f = Math.pow(10, d); return Math.round(n * f) / f; }
   function median(arr) {
@@ -289,7 +291,7 @@
         var a = list[i - 1], b = list[i];
         var dg = b.grind - a.grind;
         if (Math.abs(dg) < 1e-6 || Math.abs(dg) > step * 6) continue;
-        if (isNum(a.doseIn) && isNum(b.doseIn) && Math.abs(a.doseIn - b.doseIn) > 0.3) continue;
+        if (isNum(a.doseIn) && isNum(b.doseIn) && Math.abs(a.doseIn - b.doseIn) > 0.15) continue;
         var stepsFiner = (smallerIsFiner ? -dg : dg) / step;
         // Erster Tropfen je Shot kann abweichen: Fließzeiten vergleichen, wenn er bei beiden bekannt ist
         var drop = isNum(a.firstDropS) && isNum(b.firstDropS) ? b.firstDropS - a.firstDropS : 0;
@@ -302,6 +304,52 @@
   }
 
   function ratioOf(s) { return isNum(s.doseIn) && isNum(s.yieldOut) && s.doseIn > 0 ? s.yieldOut / s.doseIn : null; }
+
+  /**
+   * Zweiter Hebel: Bohnenmenge. Greift nur, wenn der Mahlgrad allein nicht reicht, also der Nachbar-Mahlgrad
+   * schon auf der anderen Seite des Ziels lag. Mehr Bohnen = langsamer, weniger = schneller.
+   * cur und hist: { g, d, f } (Mahlgrad, Bohnen, Fließzeit), hist vom ältesten zum neuesten.
+   * Ergebnis: { grind, dose, kind, why } oder null, dann gilt die normale Mahlgrad-Regel.
+   */
+  function doseLever(cur, hist, step, finerDir) {
+    var T = TARGET, fast = cur.f < T.tMin, dir = fast ? 1 : -1;
+    var side = function (f) { return f < T.tMin ? 1 : f > T.tMax ? -1 : 0; }; // 1 = zu schnell, -1 = zu langsam
+    var z = function (n) { return String(round(n, 2)).replace('.', ','); };
+    var at = function (g) { return hist.filter(function (h) { return Math.abs(h.g - g) < step / 2; }); };
+    var word = function (d) { return d > 0 ? 'zu schnell' : 'zu langsam'; };
+
+    // Gleicher Mahlgrad, andere Menge lag auf der anderen Seite: die Menge dazwischen nehmen
+    var other = at(cur.g).filter(function (h) { return side(h.f) === -dir && (h.d - cur.d) * dir > 0.05; })
+      .sort(function (a, b) { return Math.abs(a.d - cur.d) - Math.abs(b.d - cur.d); })[0];
+    if (other) {
+      var gap = Math.round(Math.abs(other.d - cur.d) * 10);
+      var part = (T.tMid - cur.f) / (other.f - cur.f) * gap;
+      var off = gap > 1 ? clamp(Math.round(part), 1, gap - 1) : Math.round(part);
+      return { grind: cur.g, dose: clamp(round(cur.d + dir * off / 10, 1), DOSE.min, DOSE.max), kind: 'dose',
+        why: 'Bei Mahlgrad ' + z(cur.g) + ' lief es mit ' + z(cur.d) + ' g ' + word(dir) + ' und mit ' + z(other.d) + ' g ' + word(-dir) + '.' };
+    }
+
+    var g1 = round(cur.g + finerDir * dir * step, 2), n = at(g1).pop();
+    if (!n) return null;
+    if (side(n.f) === 0) return { grind: g1, dose: clamp(n.d, DOSE.min, DOSE.max), kind: 'known', why: 'Bei Mahlgrad ' + z(g1) + ' lag die Zeit schon im Zielbereich.' };
+    // Lag der Nachbar nur wegen seiner anderen Menge daneben? Dann reicht der Mahlgrad.
+    if (side(n.f) === dir || side(n.f + (cur.d - n.d) * DOSE.secPerG) !== -dir) return null;
+
+    // Beide Nachbarn liegen daneben. Vom näheren aus die Menge ändern, solange dort noch Spielraum ist.
+    var base = function (list, d) { return list.filter(function (h) { return side(h.f) === d; }).sort(function (a, b) { return (b.d - a.d) * d; })[0]; };
+    var near = function (o) { return Math.abs(o.f - T.tMid); };
+    var opts = [{ s: base([cur].concat(at(cur.g).reverse()), dir), d: dir }, { s: base(at(g1).reverse(), -dir), d: -dir }]
+      .sort(function (a, b) { return near(a.s) - near(b.s); });
+    var why = 'Bei Mahlgrad ' + z(cur.g) + ' lief es ' + word(dir) + ', bei ' + z(g1) + ' ' + word(-dir) + '.';
+    for (var i = 0; i < opts.length; i++) {
+      var o = opts[i], room = o.d > 0 ? DOSE.max - o.s.d : o.s.d - DOSE.min;
+      if (room < 0.05) continue;
+      var dose = clamp(round(o.s.d + o.d * clamp(near(o.s) / DOSE.secPerG, 0.2, 0.5), 1), DOSE.min, DOSE.max);
+      return { grind: o.s.g, dose: dose, kind: 'dose', why: why + ' Dazwischen hilft die Bohnenmenge: ' + (o.d > 0 ? 'mehr Bohnen bremsen den Fluss.' : 'mit weniger Bohnen läuft es schneller.') };
+    }
+    var best = opts[0].s;
+    return { grind: best.g, dose: clamp(best.d, DOSE.min, DOSE.max), kind: 'end', why: why + ' Auch die Bohnenmenge ist ausgereizt. So warst du dem Ziel am nächsten.' };
+  }
 
   /**
    * Nächster Shot aus dem letzten Shot ableiten. Ändert bewusst nur eine Hauptgröße.
@@ -328,7 +376,7 @@
     var fast = t !== null && t < TARGET.tMin;
     var slow = t !== null && t > TARGET.tMax;
 
-    var dMin = isNum(opts.doseMin) ? opts.doseMin : 17, dMax = isNum(opts.doseMax) ? opts.doseMax : 18;
+    var dMin = isNum(opts.doseMin) ? opts.doseMin : DOSE.min, dMax = isNum(opts.doseMax) ? opts.doseMax : DOSE.max;
     var dose = isNum(shot.doseIn) ? shot.doseIn : null;
     var taste = b === null ? '' : b <= -2 ? 'Deutlich sauer' : b < 0 ? 'Sauer' : b >= 2 ? 'Deutlich bitter' : b > 0 ? 'Bitter' : 'Ausgewogen';
     // Mahlgrad ist der Haupthebel. Ertrag bleibt, Dosis nur im erlaubten Bereich.
@@ -358,14 +406,23 @@
     } else {
       reasons.push('Keine Zeit erfasst. Stoppe den nächsten Shot, dann kann ich den Mahlgrad empfehlen.');
     }
-    if (dose !== null && (dose < dMin || dose > dMax)) { doseDelta = (dose < dMin ? dMin : dMax) - dose; reasons.push('Bohnenmenge auf ' + de(dose + doseDelta) + ' g gesetzt (erlaubt ' + de(dMin) + '–' + de(dMax) + ' g).'); }
+    var hist = (opts.history || []).filter(function (h) { return h !== shot && isNum(h.grind) && isNum(h.timeS); });
+    var flowOf = function (h) { return h.timeS - (isNum(h.firstDropS) ? h.firstDropS : (isNum(opts.firstDropS) ? opts.firstDropS : 0)); };
+    var lever = null;
+    if ((fast || slow) && dose !== null && isNum(shot.grind)) {
+      lever = doseLever({ g: shot.grind, d: dose, f: t }, hist.filter(function (h) { return isNum(h.doseIn); })
+        .map(function (h) { return { g: h.grind, d: h.doseIn, f: flowOf(h) }; }), step, finerDir);
+    }
+    if (lever) {
+      grindSteps = Math.round((lever.grind - shot.grind) / (finerDir * step));
+      doseDelta = round(lever.dose - dose, 1);
+      reasons = [lever.why].concat(reasons.slice(1));
+    } else if (dose !== null && (dose < dMin || dose > dMax)) { doseDelta = (dose < dMin ? dMin : dMax) - dose; reasons.push('Bohnenmenge auf ' + de(dose + doseDelta) + ' g gesetzt (erlaubt ' + de(dMin) + '–' + de(dMax) + ' g).'); }
 
     // Dial-In-Verlauf berücksichtigen: nicht zu einem Mahlgrad zurück, der schon zu langsam/zu schnell war
-    var hist = (opts.history || []).filter(function (h) { return h !== shot && isNum(h.grind) && isNum(h.timeS); });
-    if (grindSteps && isNum(shot.grind) && hist.length) {
+    if (!lever && grindSteps && isNum(shot.grind) && hist.length) {
       var fineness = function (g) { return finerDir * g; }; // größer = feiner
       var prop = shot.grind + finerDir * grindSteps * step;
-      var flowOf = function (h) { return h.timeS - (isNum(h.firstDropS) ? h.firstDropS : (isNum(opts.firstDropS) ? opts.firstDropS : 0)); };
       var slowG = hist.filter(function (h) { return flowOf(h) > TARGET.tMax; }).map(function (h) { return h.grind; });
       var fastG = hist.filter(function (h) { return flowOf(h) < TARGET.tMin; }).map(function (h) { return h.grind; });
       if (grindSteps < 0 && slowG.length) {
@@ -399,11 +456,11 @@
     var next = {
       doseIn: isNum(shot.doseIn) ? round(shot.doseIn + doseDelta, 1) : shot.doseIn,
       grind: isNum(shot.grind) ? round(shot.grind + finerDir * grindSteps * step, 2) : shot.grind,
-      yieldOut: isNum(shot.yieldOut) ? round(shot.yieldOut + yieldDelta + (ratio ? doseDelta * ratio : 0), 1) : shot.yieldOut,
+      yieldOut: isNum(shot.yieldOut) ? round(shot.yieldOut + yieldDelta + (ratio && !lever ? doseDelta * ratio : 0), 1) : shot.yieldOut,
       tempC: isNum(shot.tempC) ? round(shot.tempC + tempDelta, 1) : shot.tempC
     };
     if (sps && grindSteps) reasons.push('Deine Mühle: etwa ' + String(sps).replace('.', ',') + ' s pro Schritt (aus deiner Historie gelernt).');
-    return { next: next, reasons: reasons, done: done, change: { grindSteps: grindSteps, yieldDelta: yieldDelta, doseDelta: doseDelta, tempDelta: tempDelta } };
+    return { next: next, reasons: reasons, done: done, lever: lever, change: { grindSteps: grindSteps, yieldDelta: yieldDelta, doseDelta: doseDelta, tempDelta: tempDelta } };
   }
 
   /**
@@ -427,7 +484,7 @@
     if (!basis.length) return null;
     var refs = basis.map(refOf);
     function med(k) { var v = refs.map(function (r) { return r[k]; }).filter(isNum); return v.length ? median(v) : null; }
-    var dose = med('doseIn') || 18;
+    var dose = clamp(med('doseIn') || 18, DOSE.min, DOSE.max);
     var ratio = median(refs.map(ratioOf).filter(isNum)) || 2;
     var grind = med('grind');
     // Referenzen auf das Ziel (Fließzeit ab erstem Tropfen) korrigieren
@@ -453,7 +510,7 @@
   }
 
   var api = {
-    TABLES: TABLES, TARGET: TARGET, normalizeRow: normalizeRow, mergeServer: mergeServer, stock: stock, findTwin: findTwin,
+    TABLES: TABLES, TARGET: TARGET, DOSE: DOSE, normalizeRow: normalizeRow, mergeServer: mergeServer, stock: stock, findTwin: findTwin,
     legacyToRows: legacyToRows, secondsPerStep: secondsPerStep, suggestNext: suggestNext,
     startRecipe: startRecipe, median: median, round: round, ratioOf: ratioOf
   };
