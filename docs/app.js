@@ -200,16 +200,18 @@
   }
   function go(hash) { if (location.hash === hash || (hash === '#/' && !location.hash)) render(); else location.hash = hash; }
 
-  function openDetails(root) { return [].map.call(root.querySelectorAll('details'), function (d) { return d.open; }); }
-  function restoreDetails(root, list) { [].forEach.call(root.querySelectorAll('details'), function (d, i) { if (list[i] !== undefined) d.open = list[i]; }); }
+  function openDetails(root) { var o = {}; [].forEach.call(root.querySelectorAll('details'), function (d, i) { o[d.dataset.k || i] = d.open; }); return o; }
+  function restoreDetails(root, o) { [].forEach.call(root.querySelectorAll('details'), function (d, i) { var k = d.dataset.k || i; if (o[k] !== undefined) d.open = o[k]; }); }
 
   function renderBase(r) {
     var same = st.base && st.base.name === r.name, el = $('#view');
-    var y = window.scrollY, open = same ? openDetails(el) : [];
+    var y = window.scrollY;
+    st.open = st.open || {}; if (st.base && el.innerHTML) st.open[st.base.name] = openDetails(el);
+    if (!same) st.dot = null;
     st.base = { name: r.name, hash: r.name === 'shots' && r.q.bean ? '#/shots?bean=' + encodeURIComponent(r.q.bean) : TABS[r.name][0], q: r.q };
     el.innerHTML = '<div id="msg" class="meldung" role="status"></div>' +
       { home: viewHome, list: viewList, shots: function () { return viewShots(r.q); }, report: viewReport, settings: viewSettings }[r.name]();
-    if (same) restoreDetails(el, open);
+    if (st.open[r.name]) restoreDetails(el, st.open[r.name]);
     $('#title').textContent = TABS[r.name][1];
     Object.keys(TABS).forEach(function (k) {
       var b = $('#' + TABS[k][2]); b.classList.toggle('on', k === r.name);
@@ -223,6 +225,7 @@
   function render() {
     stopStopwatch();
     var prev = st.route, r = st.route = parseRoute(); keepUndo(r);
+    if (st.refUndo && (!prev || prev.name !== r.name || prev.id !== r.id)) st.refUndo = null;
     var root = document.documentElement;
     if (TABS[r.name]) {
       root.classList.remove('offen'); $('#blatt').innerHTML = ''; st.from = null; st.picUndo = null;
@@ -238,8 +241,8 @@
     if (r.name === 'tip' && !(prev && prev.name === 'tip')) st.tipFrom = prev && prev.name === 'tips' ? '#/tips' : null;
     var el = $('#blatt'), same = prev && prev.name === r.name && prev.id === r.id && el.innerHTML && /^(bean|tips?)$/.test(r.name);
     if (prev && prev.name === 'tips' && el.innerHTML) st.tipsY = $('.inhalt', el).scrollTop;
-    var y = same ? $('.inhalt', el).scrollTop : 0, open = same ? openDetails(el) : [];
-    if (!same) { st.sel = null; st.picOpen = false; st.picUndo = null; st.picLink = ''; st.picMsg = null; }
+    var y = same ? $('.inhalt', el).scrollTop : 0, open = same ? openDetails(el) : {};
+    if (!same) { st.sel = null; st.dot = null; st.picOpen = false; st.picUndo = null; st.picLink = ''; st.picMsg = null; }
     var v = r.name === 'bean' ? viewBean(bean) : r.name === 'shot' ? viewShot(r.q, shot) : r.name === 'tips' ? viewTips() : tip ? viewTip(tip) : viewBeanForm(bean);
     st.back = r.name === 'beanEdit' ? '#/bean/' + bean.id : r.name === 'shot' && st.from ? st.from : tip && st.tipFrom ? st.tipFrom : st.base.hash;
     el.innerHTML = '<div class="griff"></div><div class="bkopf"><div class="wachs"><h2 id="blatt-titel" class="z">' + esc(v.title) + '</h2>' + (v.sub ? '<div class="klein">' + esc(v.sub) + '</div>' : '') + '</div>' +
@@ -294,6 +297,7 @@
   function field(label, inner) { return '<label class="feld">' + esc(label) + inner + '</label>'; }
   function unique(a) { var s = {}; return a.filter(function (x) { if (!x || s[x]) return false; s[x] = 1; return true; }).sort(); }
   function head(t, right) { return '<div class="abschnitt"><h2 class="titel">' + esc(t) + '</h2>' + (right || '') + '</div>'; }
+  function lower(t) { return t.replace('Heute', 'heute').replace('Gestern', 'gestern'); }
   function count(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
   function byNew(a, b) { return a.createdAt < b.createdAt ? 1 : -1; }
   function runningSessions() { return all('Sessions').filter(function (s) { return s.status === 'offen' && get('Beans', s.beanId); }); }
@@ -348,7 +352,7 @@
     var when = (mode === 'day' ? '' : dayText(s.createdAt) + ', ') + clock(s.createdAt);
     var top = mode === 'day' ? when + ', ' + b.name : when;
     var bal = BALANCE.filter(function (x) { return x[0] === s.balance; }).map(function (x) { return x[1]; })[0];
-    var sub = [mode === 'home' ? b.name : '', 'Mahlgrad ' + gr(s.grind), mode === 'home' ? '' : drinkText(s), mode === 'bean' && bal ? bal : '', ref ? 'dein Rezept' : '', imported(s) && mode !== 'home' ? 'importiert' : ''].filter(Boolean).join(', ');
+    var sub = ['Mahlgrad ' + gr(s.grind), mode === 'home' ? b.name : '', mode === 'home' ? '' : drinkText(s), mode === 'bean' && bal ? bal : '', ref ? 'dein Rezept' : '', imported(s) && mode !== 'home' ? 'importiert' : ''].filter(Boolean).join(', ');
     return '<button class="zeile" data-action="nav" data-to="#/shot?edit=' + esc(s.id) + '">' + (mode === 'bean' ? '' : pic(b.id ? b : null)) + '<span class="wachs"><span class="block fett kurz">' + esc(top) + '</span><span class="block klein kurz">' + esc(sub) + '</span></span>' +
       '<span class="wert"><span class="z">' + timeText(s) + '</span><span class="klein">Note ' + num(s.rating, 1) + '</span></span>' + ARROW + '</button>';
   }
@@ -365,27 +369,157 @@
     var run = runningSessions().map(function (s) { return get('Beans', s.beanId); }), dd = rotation().dd;
     return run.concat(dd && run.indexOf(dd) < 0 ? [dd] : []);
   }
+  /* ---------------- Antworten aus den Shots einer Bohne ---------------- */
+  var BAL = { '-2': 'sehr sauer', '-1': 'sauer', '0': 'ausgewogen', '1': 'bitter', '2': 'sehr bitter' };
+  function hitS(f) { return f >= L.TARGET.tMin && f <= L.TARGET.tMax; }
+  /* Shots mit bekannter Fließzeit, älteste zuerst, höchstens die letzten 30 */
+  function timed(b) { return shotsOf(b.id).filter(function (s) { return flowOf(s) !== null && isNum(s.grind); }).slice(0, 30).reverse(); }
+  /* Gleiche Einstellung heißt gleicher Mahlgrad und (fast) gleiche Mengen */
+  function sameSet(a, b) {
+    var near = function (x, y, d) { return !isNum(x) || !isNum(y) || Math.abs(x - y) <= d + 1e-9; };
+    return Math.abs(a.grind - b.grind) < .001 && near(a.yieldOut, b.yieldOut, 1) && near(a.doseIn, b.doseIn, .2);
+  }
+  function times(n) { return n === 1 ? 'einmal' : n === 2 ? 'zweimal' : n === 3 ? 'dreimal' : n + '-mal'; }
+  function secs(list) {
+    var f = list.map(flowOf).sort(function (x, y) { return x - y; }).map(function (x) { return num(x, 0); });
+    return f[0] === f[f.length - 1] ? f[0] : f[0] + (f.length === 2 ? ' und ' : ' bis ') + f[f.length - 1];
+  }
+  /* Passt die Einstellung? Antwort und Satz zum letzten Shot */
+  function setAnswer(list, last) {
+    var f = flowOf(last), v = verdict(f), same = list.filter(function (s) { return sameSet(s, last); }), hits = same.filter(function (s) { return hitS(flowOf(s)); }).length, n = same.length;
+    var off = f < L.TARGET.tMin ? 'zu schnell' : 'zu langsam', how = 'Mahlgrad ' + gr(last.grind) + (isNum(last.yieldOut) ? ' mit ' + num(last.yieldOut, 1) + ' g Espresso' : '');
+    var rate = hits + ' von ' + n + ' Shots mit ' + how + (hits === 1 ? ' lag' : ' lagen') + ' im Zielbereich.';
+    if (v.cls !== 'gut') return n >= 3 && hits / n >= .6 ? { t: 'Meistens, zuletzt ' + off, p: rate } : { t: 'Noch nicht, zuletzt ' + off, p: how + ' lief ' + num(f, 1) + ' Sekunden.' };
+    if (last.balance) return { t: 'Die Zeit ja, der Geschmack nicht', p: 'Der letzte Shot lief ' + num(f, 1) + ' Sekunden, schmeckte aber ' + BAL[last.balance] + '.' };
+    var miss = isNum(last.balance) ? '' : ' Beim letzten Shot fehlt noch der Geschmack.';
+    if (n === 1) {
+      var o = list.filter(function (s) { return s.grind === last.grind && !sameSet(s, last) && !hitS(flowOf(s)); }).pop();
+      return { t: 'Ja, aber erst einmal getroffen', p: how + ' passte.' + (o && isNum(o.yieldOut) && o.yieldOut !== last.yieldOut ? ' Mit ' + num(o.yieldOut, 1) + ' g lief derselbe Mahlgrad ' + num(flowOf(o), 1) + ' Sekunden.' : '') + miss };
+    }
+    return hits === n ? { t: 'Ja, schon ' + times(n) + ' getroffen', p: 'Alle ' + n + ' Shots mit ' + how + ' lagen im Zielbereich.' + miss } : { t: hits / n >= .6 ? 'Ja, meistens' : 'Zuletzt ja, noch nicht sicher', p: rate + miss };
+  }
+  /* Rezept hat nie getroffen, der letzte Shot schon: einmal fragen. „Nein“ gilt für genau diesen Shot. */
+  function refAsk(b) {
+    var u = st.refUndo; if (u && u.id === b.id) return '<section class="karte"><div class="zeile" style="padding:0" role="status"><span class="wachs">' + (u.kept ? 'Dein Rezept bleibt' : 'Dein Rezept ist jetzt Mahlgrad ' + gr((refShot(b) || {}).grind)) + '</span><button class="pille" data-action="refUndo">Rückgängig</button></div></section>';
+    var ref = get('Shots', b.referenceShotId), list = timed(b), last = list[list.length - 1];
+    if (!ref || !last || openSession(b.id) || isNum(b.nextGrind) || flowOf(ref) === null || !isNum(ref.grind) || last.id !== (shotsOf(b.id)[0] || {}).id) return '';
+    if (sameSet(ref, last) || !hitS(flowOf(last)) || last.balance !== 0 || (last.rating || 0) < (ref.rating || 0) || (settings.keepRef || {})[b.id] === last.id) return '';
+    var old = list.filter(function (s) { return sameSet(s, ref); }); if (!old.length || old.some(function (s) { return hitS(flowOf(s)); })) return '';
+    var g = ref.grind !== last.grind, name = function (s) { return gr(s.grind) + (g ? '' : ' mit ' + num(s.yieldOut, 1) + ' g'); };
+    var fast = old.filter(function (s) { return flowOf(s) < L.TARGET.tMin; }).length, off = fast === old.length ? 'zu schnell' : fast ? 'am Zielbereich vorbei' : 'zu langsam';
+    return '<section class="frage"><h3 class="titel">' + name(last) + ' als dein Rezept übernehmen?</h3><p style="margin:4px 0 12px">Gespeichert ist ' + name(ref) + '. Damit lief er ' + times(old.length) + ' ' + off + ', ' + secs(old) + ' Sekunden.</p>' +
+      '<button class="pille breit" data-action="refTake" data-id="' + esc(b.id) + '" data-shot="' + esc(last.id) + '">Ja, ' + gr(last.grind) + (isNum(last.yieldOut) ? ' mit ' + num(last.yieldOut, 1) + ' g' : '') + '</button><button class="link voll" style="text-align:center" data-action="refKeep" data-id="' + esc(b.id) + '" data-shot="' + esc(last.id) + '">Nein, ' + name(ref) + ' behalten</button></section>';
+  }
+  function bagLeft(b) { return L.stock({ Beans: [b], Bags: db.Bags, Shots: db.Shots }, Date.now()); }
+  function bagText(b) {
+    var x = bagLeft(b), g = currentBag(b.id); if (!x) return null;
+    var left = Math.round(x.grams / 10) * 10, a = g ? daysSince(g.roastDate) : null;
+    return { t: x.shots ? 'Noch etwa ' + count(x.shots, 'Shot', 'Shots') + ' in der Packung' : 'Die Packung ist wohl leer', p: ['rund ' + left + (g && isNum(g.weightG) ? ' von ' + num(g.weightG, 0) : '') + ' g übrig', a !== null ? 'geröstet ' + (a ? 'vor ' + count(a, 'Tag', 'Tagen') : 'heute') : ''].filter(Boolean).join(', ') };
+  }
+
+  /* ---------------- Punktbilder ---------------- */
+  /* Tippen wählt den nächsten Punkt, die Pfeile gehen der Reihe nach. st.dot = { k: Bild, i: Shot } */
+  function dotPick(k, list) { var i = st.dot && st.dot.k === k ? list.findIndex(function (s) { return s.id === st.dot.i; }) : -1; return i < 0 ? list.length - 1 : i; }
+  function dotLine(k, list, sel, text) {
+    var arrow = function (d, i, label) { return '<button class="rund ohne" data-action="dotGo" data-k="' + k + '" data-i="' + (list[i] ? esc(list[i].id) : '') + '" data-dir="' + (label === 'Shot davor' ? 0 : 1) + '" aria-label="' + label + '"' + (list[i] ? '' : ' disabled') + '>' + icon(d) + '</button>'; };
+    return '<div class="ablese">' + arrow('M15 5l-7 7 7 7', sel - 1, 'Shot davor') + '<span role="status">' + text + '</span>' + arrow('M9 5l7 7-7 7', sel + 1, 'Shot danach') + '</div>';
+  }
+  function shotSay(s) { var f = flowOf(s); return '<b>' + dayText(s.createdAt) + ', ' + clock(s.createdAt) + '</b> Mahlgrad ' + gr(s.grind) + ', ' + num(f, 1) + '\u00a0s, ' + (isNum(s.balance) ? BAL[s.balance] : verdict(f).word); }
+  function dotSvg(k, h, label, inner) { return '<svg class="bild" data-action="dotTap" data-k="' + k + '" viewBox="0 0 324 ' + h + '" role="img" aria-label="' + esc(label) + '">' + inner + '</svg>'; }
+  function dot(s, x, y, r, cls) { return '<circle data-i="' + esc(s.id) + '" cx="' + L.round(x, 1) + '" cy="' + L.round(y, 1) + '" r="' + r + '" class="' + cls + '"/>'; }
+  function band(x, y, w, h) { return '<rect x="' + L.round(x, 1) + '" y="' + L.round(y, 1) + '" width="' + L.round(w, 1) + '" height="' + L.round(h, 1) + '" fill="var(--acc2)" stroke="var(--acc)" stroke-dasharray="3 3"/>'; }
+  function secAxis(fl, lo, hi) {
+    lo = Math.min(lo, Math.floor(Math.min.apply(null, fl) / 10) * 10); hi = Math.max(hi, Math.ceil(Math.max.apply(null, fl) / 10) * 10);
+    var step = hi - lo > 60 ? 20 : 10, t = []; for (var v = Math.ceil(lo / step) * step; v <= hi; v += step) t.push(v);
+    return { lo: lo, hi: hi, ticks: t };
+  }
+  function secTicks(ax, x, y) { return ax.ticks.map(function (v, i) { return '<text x="' + L.round(x(v), 1) + '" y="' + y + '" text-anchor="middle">' + v + (i === ax.ticks.length - 1 ? ' s' : '') + '</text>'; }).join(''); }
+  /* Start: alle Shots auf einer Zeitachse, beschriftet mit dem Mahlgrad */
+  function timeDots(b, all30) {
+    var k = 'zeit-' + b.id, list = all30.slice(-12), sel = dotPick(k, list), ls = list.length - 1, fl = list.map(flowOf), T = L.TARGET, ax = secAxis(fl, 10, 50);
+    var x = function (v) { return 10 + (v - ax.lo) / (ax.hi - ax.lo) * 296; }, used = [], lab = '';
+    [sel, ls].concat(list.map(function (s, i) { return ls - i; })).forEach(function (i) {
+      var px = x(fl[i]); if (used.some(function (u) { return Math.abs(u - px) < 26; })) return;
+      used.push(px); lab += '<text x="' + L.round(px, 1) + '" y="30" text-anchor="middle" class="' + (i === sel ? 'stark' : 'mittel') + '">' + gr(list[i].grind) + '</text>';
+    });
+    return dotLine(k, list, sel, shotSay(list[sel])) + dotSvg(k, 90, 'Sekunden ab dem ersten Tropfen, ' + count(list.length, 'Shot', 'Shots') + '. Zuletzt ' + num(fl[ls], 1) + ' Sekunden, Zielbereich ' + T.tMin + ' bis ' + T.tMax + '.',
+      band(x(T.tMin), 8, x(T.tMax) - x(T.tMin), 58) + '<line x1="10" x2="306" y1="47" y2="47" stroke="var(--line)" stroke-width="2"/>' +
+      list.map(function (s, i) { return i === ls ? '' : dot(s, x(fl[i]), 47, 5, 'p' + (i === sel ? ' wahl' : '')); }).join('') + dot(list[ls], x(fl[ls]), 47, 8, 'p an' + (ls === sel && list.length > 1 && st.dot ? ' wahl' : '')) + lab + secTicks(ax, x, 84)) +
+      '<div class="legende"><span><i></i>letzter Shot</span>' + (ls ? '<span><i class="grau"></i>früher, mit Mahlgrad</span>' : '') + '<span><i class="band"></i>Ziel ' + T.tMin + '–' + T.tMax + ' s</span></div>';
+  }
+  /* Bohne: je Mahlgrad, wie oft das Ziel getroffen wurde */
+  function grindGroups(list) {
+    var m = {}; list.forEach(function (s) { var g = L.round(s.grind, 2); (m[g] = m[g] || { g: g, s: [] }).s.push(s); });
+    return Object.keys(m).map(function (k) {
+      var o = m[k]; o.n = o.s.length; o.hit = o.s.filter(function (s) { return hitS(flowOf(s)); }).length; o.fast = o.s.filter(function (s) { return flowOf(s) < L.TARGET.tMin; }).length; o.slow = o.n - o.hit - o.fast; return o;
+    }).sort(function (x, y) { return x.g - y.g; });
+  }
+  /* Vorsichtig gewichtet: 1 von 1 zählt weniger als 5 von 5 */
+  function bestGrind(gs) { return gs.filter(function (o) { return o.hit; }).sort(function (x, y) { return (y.hit + 1) / (y.n + 2) - (x.hit + 1) / (x.n + 2) || y.hit - x.hit; })[0] || null; }
+  function grindAnswer(list, gs, best) {
+    if (!best) {
+      var f = gs.reduce(function (n, o) { return n + o.fast; }, 0), n = list.length;
+      return { t: 'Noch kein Treffer', p: f && f < n ? times(f).replace(/^e/, 'E').replace(/^z/, 'Z').replace(/^d/, 'D') + ' lief er zu schnell, ' + times(n - f) + ' zu langsam.' : n === 1 ? 'Der erste Shot lief ' + (f ? 'zu schnell.' : 'zu langsam.') : 'Alle ' + n + ' Shots liefen ' + (f ? 'zu schnell.' : 'zu langsam.') };
+    }
+    var g = gr(best.g), bad = best.s.filter(function (s) { return hitS(flowOf(s)) && s.balance; }).length, taste = bad ? ' ' + (best.hit === 1 ? 'Er schmeckte aber nicht ausgewogen.' : bad + ' davon ' + (bad === 1 ? 'schmeckte' : 'schmeckten') + ' nicht ausgewogen.') : '';
+    if (best.n >= 3 && best.hit === best.n) return { t: g + ' trifft dein Ziel', p: 'Alle ' + best.n + ' Shots damit liefen ' + secs(best.s) + ' Sekunden.' + taste };
+    var p = best.n === 1 ? 'Der eine Shot damit lag im Zielbereich, das ist noch nicht sicher.' : best.hit + ' von ' + best.n + ' Shots damit ' + (best.hit === 1 ? 'lag' : 'lagen') + ' im Zielbereich.';
+    return { t: g + (best.n >= 3 && best.hit / best.n >= .6 ? ' trifft meistens' : ' passt bisher am ehesten'), p: p + taste };
+  }
+  function grindDots(b, list, gs, best) {
+    var k = 'mahl-' + b.id, sel = dotPick(k, list), ls = list.length - 1, fl = list.map(flowOf), T = L.TARGET, ax = secAxis(fl, 20, 40), H = 176, lo = gs[0].g, hi = gs[gs.length - 1].g;
+    if (ax.lo > 15) ax.lo = 15; if (ax.hi < 45) ax.hi = 45;
+    var y = function (v) { return 10 + (ax.hi - v) / (ax.hi - ax.lo) * (H - 14); }, x = function (g) { return hi === lo ? 177 : 58 + (g - lo) / (hi - lo) * 238; };
+    var gap = gs.reduce(function (m, o, i) { return i ? Math.min(m, x(o.g) - x(gs[i - 1].g)) : m; }, 60), jit = Math.min(9, gap / 3), at = {}, lab = '', lastX = -99;
+    gs.forEach(function (o) {
+      // Punkte mit fast gleicher Zeit nebeneinander statt übereinander
+      var prev = -99, run = 0;
+      o.s.slice().sort(function (p, q) { return flowOf(p) - flowOf(q); }).forEach(function (s) { var f = flowOf(s); run = f - prev < 2.6 ? run + 1 : 0; prev = f; at[s.id] = x(o.g) + [0, jit, -jit][run % 3]; });
+      if (x(o.g) - lastX >= 28 || o === best) { lab += '<text x="' + L.round(x(o.g), 1) + '" y="' + (H + 18) + '" text-anchor="middle" class="' + (o === best ? 'stark' : 'mittel') + '">' + gr(o.g) + '</text>'; lastX = x(o.g); }
+    });
+    var word = settings.smallerIsFiner ? ['feiner', 'gröber'] : ['gröber', 'feiner'];
+    return dotLine(k, list, sel, shotSay(list[sel])) + '<div class="klein">Sekunden ab dem ersten Tropfen</div>' + dotSvg(k, H + 34, 'Sekunden je Mahlgrad. ' + gs.map(function (o) { return 'Mahlgrad ' + gr(o.g) + ': ' + o.hit + ' von ' + o.n + ' im Zielbereich'; }).join(', ') + '.',
+      band(30, y(T.tMax), 294, y(T.tMin) - y(T.tMax)) + ax.ticks.map(function (v) { return '<line x1="30" x2="324" y1="' + L.round(y(v), 1) + '" y2="' + L.round(y(v), 1) + '" stroke="var(--line)"/><text x="24" y="' + L.round(y(v) + 4, 1) + '" text-anchor="end">' + v + '</text>'; }).join('') +
+      list.map(function (s, i) { return dot(s, at[s.id], y(fl[i]), i === sel ? 7 : 4.5, 'p' + (best && L.round(s.grind, 2) === best.g ? ' an' : '') + (i === sel ? ' wahl' : '')); }).join('') + lab +
+      (gs.length > 1 ? '<text x="30" y="' + (H + 32) + '">' + word[0] + '</text><text x="324" y="' + (H + 32) + '" text-anchor="end">' + word[1] + '</text>' : '')) +
+      '<div class="legende">' + (best ? '<span><i></i>mit ' + gr(best.g) + '</span>' : '') + (!best || gs.length > 1 ? '<span><i class="grau"></i>' + (best ? 'andere Mahlgrade' : 'Shot') + '</span>' : '') + '<span><i class="ring"></i>' + (sel === ls ? 'letzter Shot' : 'gewählter Shot') + '</span><span><i class="band"></i>Ziel ' + T.tMin + '–' + T.tMax + ' s</span></div>';
+  }
+  /* Ursache und Folge: was gröber und feiner bewirkt hat */
+  function grindWhy(gs, best) {
+    if (!best || gs.length < 2) return '';
+    var side = function (low) { return gs.filter(function (o) { return low ? o.g < best.g : o.g > best.g; }); }, fine = settings.smallerIsFiner;
+    var rows = [[side(!fine), 'Gröber'], [side(fine), 'Feiner']].filter(function (r) { return r[0].length; }).map(function (r) {
+      var s = [], c = { hit: 0, fast: 0, slow: 0 }; r[0].forEach(function (o) { s = s.concat(o.s); c.hit += o.hit; c.fast += o.fast; c.slow += o.slow; });
+      var top = ['fast', 'slow', 'hit'].sort(function (p, q) { return c[q] - c[p]; })[0], w = { fast: 'zu schnell', slow: 'zu langsam', hit: 'im Ziel' }[top], g = r[0].map(function (o) { return gr(o.g); });
+      return '<div class="grund"><span><span class="block fett">' + r[1] + ', ' + (g.length > 1 ? g[0] + ' bis ' + g[g.length - 1] : g[0]) + '</span><span class="block klein">' + count(s.length, 'Shot', 'Shots') + ', ' + secs(s) + '\u00a0s</span></span><span class="pfeil" aria-label="ergab">→</span><span>' + (c[top] < s.length ? c[top] + ' von ' + s.length + ' ' : s.length > 1 ? 'alle ' : '') + w + '</span></div>';
+    });
+    var ys = gs.reduce(function (l, o) { return l.concat(o.s.map(function (s) { return s.yieldOut; }).filter(isNum)); }, []);
+    return '<section class="karte" style="padding-bottom:6px"><h3 class="titel">Was der Mahlgrad bewirkt hat</h3><div class="liste">' + rows.join('') + '</div>' +
+      (ys.length && Math.max.apply(null, ys) - Math.min.apply(null, ys) > 1 ? '<p class="klein" style="padding:4px 0 10px">Die Espressomenge war nicht immer gleich. Auch sie verändert die Zeit.</p>' : '') + '</section>';
+  }
+
   function mainCard(b) {
-    var shots = shotsOf(b.id).filter(function (s) { return !imported(s); }), last = shots[0] || null, ref = refShot(b), sess = openSession(b.id);
-    var f = flowOf(last), v = verdict(f);
-    var done = all('Sessions').filter(function (s) { return s.beanId === b.id && s.status === 'fertig'; }).sort(function (a, c) { return a.endedAt < c.endedAt ? 1 : -1; })[0];
-    var n = done ? shotsOfSession(done.id).length : 0;
-    var state = sess ? 'Dial-In läuft, ' + count(shotsOfSession(sess.id).length, 'Shot', 'Shots') : n ? 'Eingestellt nach ' + count(n, 'Shot', 'Shots') : b.roaster || 'Hauptbohne';
-    var inSess = sess && last && last.sessionId === sess.id, rec = inSess ? last : ref;
+    var last = shotsOf(b.id).filter(function (s) { return !imported(s); })[0] || null, ref = refShot(b), sess = openSession(b.id), list = timed(b), f = flowOf(last);
+    var inSess = sess && last && last.sessionId === sess.id, rec = inSess ? last : ref, ask = refAsk(b);
     if (!inSess && rec && isNum(b.nextGrind)) rec = Object.assign({}, rec, { grind: b.nextGrind });
-    return '<section class="karte" style="padding-bottom:0"><div class="reihe">' + pic(b, 'm') + '<div class="wachs"><h2 class="titel">' + esc(b.name) + '</h2><div class="klein">' + esc(state) + '</div>' + (last ? '<span class="urteil ' + v.cls + '">' + v.word + '</span>' : '') + '</div></div>' +
-      '<p class="z aussage" style="margin-top:14px">' + (!last ? 'Noch kein Shot erfasst' : f === null ? 'Beim letzten Shot fehlt die Zeit' : 'Der letzte Shot lief ' + num(f, 1) + ' Sekunden') + '</p>' + (f !== null ? scale(f) : '') +
-      (rec ? '<div class="trenn" style="margin-top:14px;padding-top:12px"><div class="klein" style="margin-bottom:4px">' + (inSess ? 'So war der letzte Shot' : 'Dein Rezept') + '</div>' + three(rec) + '</div>' : '') +
-      '<button class="link voll trenn" style="margin-top:12px" data-action="nav" data-to="#/bean/' + esc(b.id) + '">Verlauf und Bohne ansehen ›</button></section>';
+    var ok = f !== null && isNum(last.grind), a = !last ? { t: 'Noch kein Shot erfasst', p: '' } : !ok ? { t: f === null ? 'Beim letzten Shot fehlt die Zeit' : 'Beim letzten Shot fehlt der Mahlgrad', p: '' } : setAnswer(list, last);
+    return '<section class="karte" style="padding-bottom:0"><div class="reihe">' + pic(b) + '<div class="wachs"><h2 class="titel">' + esc(b.name) + '</h2><div class="klein">' + (sess ? 'Dial-In läuft, ' + count(shotsOfSession(sess.id).length, 'Shot', 'Shots') : 'Passt die Einstellung?') + '</div></div></div>' +
+      '<p class="z antwort">' + a.t + '</p>' + (a.p ? '<p>' + esc(a.p) + '</p>' : '') + (ok ? '<div data-bildnr="zeit-' + esc(b.id) + '">' + timeDots(b, list) + '</div>' : '') +
+      (rec && (!ask || inSess) ? '<div class="trenn" style="margin-top:14px;padding-top:12px"><div class="klein" style="margin-bottom:4px">' + (inSess ? 'So war der letzte Shot' : 'Dein Rezept') + '</div>' + three(rec) + '</div>' : '') +
+      '<button class="link voll trenn" style="margin-top:12px" data-action="nav" data-to="#/bean/' + esc(b.id) + '">Verlauf und Bohne ansehen ›</button></section>' + ask;
   }
   function viewHome() {
     if (!all('Beans').length) return '<section class="karte"><p class="z aussage">Noch keine Bohnen</p><p style="margin:6px 0 12px">Lege deine erste Bohne an oder hole deine Daten aus einem Backup.</p><button class="pille breit" data-action="nav" data-to="#/new-bean">Bohne anlegen</button><button class="link voll" data-action="nav" data-to="#/settings">Daten importieren ›</button></section>';
     var main = mainBeans(), h = main.map(mainCard).join('');
     if (!main.length) h += '<section class="karte"><p class="z aussage">Noch keine Hauptbohne</p><p style="margin-top:6px">Öffne eine Bohne und wähle dort „Hauptbohne“.</p><button class="link" data-action="nav" data-to="#/beans">Bohne auswählen ›</button></section>';
-    h += tipsCard();
+    var tips = tipsCard(); h += tips;
     var recent = withUndo('Shots', all('Shots').filter(function (x) { return x.source !== 'import'; })).sort(byNew).slice(0, 3);
-    h += head('Letzte Shots', '<button class="link" data-action="nav" data-to="#/shots">Alle Shots ›</button>');
-    h += '<section class="karte liste">' + (recent.map(function (s) { return shotLine(s, 'home'); }).join('') || '<p class="leer">Noch keine Shots.</p>') + '</section>';
+    // Meldet die Vorschlagskarte schon den knappen Kaffee, steht der Rest nicht noch einmal da
+    var bags = tips ? [] : main.map(function (b) { return { b: b, x: bagText(b) }; }).filter(function (o) { return o.x; });
+    h += '<section class="karte liste">' + bags.map(function (o) {
+      return '<button class="zeile" data-action="nav" data-to="#/bean/' + esc(o.b.id) + '"><span class="wachs"><span class="block fett">' + o.x.t + '</span><span class="block klein">' + esc((main.length > 1 ? o.b.name + ', ' : '') + o.x.p) + '</span></span>' + ARROW + '</button>';
+    }).join('') + fold('Letzte Shots', recent.length ? 'zuletzt ' + lower(dayText(recent[0].createdAt)) + ', ' + clock(recent[0].createdAt) + ' Uhr, ' + timeText(recent[0]) : 'noch keine',
+      '<div class="liste">' + (recent.map(function (s) { return shotLine(s, 'home'); }).join('') || '<p class="leer">Noch keine Shots.</p>') + '<button class="link voll" data-action="nav" data-to="#/shots">Alle Shots ›</button></div>', st.undo && st.undo.table === 'Shots') + '</section>';
     var others = rotation().others.filter(function (b) { return main.indexOf(b) < 0; });
     if (others.length) h += head('Auch auf Start') + '<section class="karte liste">' + others.map(function (b) {
       var s = refShot(b), g = isNum(b.nextGrind) ? b.nextGrind : s ? s.grind : null;
@@ -503,9 +637,12 @@
   /* ---------------- Fenster: Bohne ---------------- */
   function viewBean(b) {
     var shots = shotsOf(b.id), ref = refShot(b), bags = bagsOf(b.id), sess = openSession(b.id);
-    var last = shots.filter(function (s) { return !imported(s); })[0] || null, f = flowOf(last), v = verdict(f), h = '<div id="bohnenbild">' + picCard(b) + '</div>' + searchCard(b);
-    if (last) h += '<section class="karte"><div class="klein">Letzter Shot, ab dem ersten Tropfen</div><div class="reihe"><span class="z gross wachs">' + (f === null ? '–' : num(f, 1) + ' s') + '</span><span class="urteil ' + v.cls + '">' + v.word + '</span></div>' +
-      '<p style="margin-top:6px">Dein Zielbereich ist ' + L.TARGET.tMin + ' bis ' + L.TARGET.tMax + ' Sekunden.</p></section>';
+    var list = timed(b), gs = grindGroups(list), best = bestGrind(gs), about = '<div id="bohnenbild">' + picCard(b) + '</div>' + searchCard(b), h = '';
+    // Ohne eigene Zeiten gibt es noch keine Antwort, dann stehen Bild und Geschmack vorn
+    if (list.length) {
+      var a = grindAnswer(list, gs, best);
+      h += '<section class="karte"><div class="klein">Welcher Mahlgrad passt?</div><p class="z antwort" style="margin-top:4px">' + a.t + '</p><p>' + esc(a.p) + '</p><div data-bildnr="mahl-' + esc(b.id) + '">' + grindDots(b, list, gs, best) + '</div></section>';
+    } else h += about;
     if (sess) {
       var n = shotsOfSession(sess.id).length;
       h += '<section class="karte"><h3 class="titel">Dial-In läuft, ' + count(n, 'Shot', 'Shots') + '</h3><p class="klein" style="margin-bottom:12px">Die Empfehlung steht im Fenster, sobald du den nächsten Shot erfasst.</p>' +
@@ -513,27 +650,29 @@
         (n ? '<button class="link voll" style="margin-top:8px" data-action="finishSession" data-id="' + esc(sess.id) + '">Dial-In beenden, Rezept passt ›</button>' : '') +
         '<button class="link voll' + (n ? ' trenn' : '') + '" data-action="cancelSession" data-id="' + esc(sess.id) + '">Dial-In ohne Ergebnis beenden ›</button></section>';
     }
-    h += '<div id="verlauf">' + chart(b) + '</div>';
     h += '<section class="karte" style="padding-bottom:' + (sess ? '16px' : '0') + '"><h3 class="titel" style="margin-bottom:8px">Dein Rezept</h3>' + (ref ? three(Object.assign({}, ref, isNum(b.nextGrind) ? { grind: b.nextGrind } : {})) +
       '<p class="klein" style="margin-top:8px">' + (imported(ref) ? 'Aus der alten App übernommen' : 'Shot vom ' + dayText(ref.createdAt).replace(/^H/, 'h').replace(/^G/, 'g').replace(/^(heute|gestern)$/, '$1') + ', ' + clock(ref.createdAt) + ' Uhr') + ', Note ' + num(ref.rating, 1) + '</p>'
       : '<p style="margin-bottom:12px">Noch kein Shot. Starte ein Dial-In, dann bekommst du ein Startrezept.</p>').replace('Shot vom heute', 'Shot von heute').replace('Shot vom gestern', 'Shot von gestern') +
-      (sess ? '' : '<button class="link voll trenn" style="margin-top:12px" data-action="startSession" data-id="' + esc(b.id) + '">Dial-In ' + (ref ? 'neu ' : '') + 'starten ›</button>') + '</section>';
+      (sess ? '' : '<button class="link voll trenn" style="margin-top:12px" data-action="startSession" data-id="' + esc(b.id) + '">Dial-In ' + (ref ? 'neu ' : '') + 'starten ›</button>') + '</section>' + refAsk(b) + grindWhy(gs, best) + (list.length ? about : '');
     var place = b.isDailyDriver ? 'dd' : b.inUse ? 'use' : '';
-    h += '<section class="karte"><h3 class="titel" style="margin-bottom:8px">Auf der Startseite</h3><div class="wahl" role="group" aria-label="Auf der Startseite">' + [['dd', 'Hauptbohne'], ['use', 'Auch zeigen'], ['', 'Nicht zeigen']].map(function (o) { return '<button data-action="place" data-id="' + esc(b.id) + '" data-v="' + o[0] + '" aria-pressed="' + (place === o[0]) + '"' + (place === o[0] ? ' class="on"' : '') + '>' + o[1] + '</button>'; }).join('') + '</div></section>';
+    var placeCard = fold('Auf der Startseite', place === 'dd' ? 'als Hauptbohne' : place === 'use' ? 'wird auch gezeigt' : 'wird nicht gezeigt', '<div class="wahl" role="group" aria-label="Auf der Startseite">' + [['dd', 'Hauptbohne'], ['use', 'Auch zeigen'], ['', 'Nicht zeigen']].map(function (o) { return '<button data-action="place" data-id="' + esc(b.id) + '" data-v="' + o[0] + '" aria-pressed="' + (place === o[0]) + '"' + (place === o[0] ? ' class="on"' : '') + '>' + o[1] + '</button>'; }).join('') + '</div>');
 
     var proc = PROCESSES.filter(function (p) { return p[0] && p[0] === b.process; }).map(function (p) { return p[1]; })[0];
     var info = [['Rösterei', b.roaster], ['Mischung', b.composition], ['Herkunft', b.origin], ['Aufbereitung', proc], ['Röstgrad', ROAST[b.roastLevel || 0]], ['Geschmack', b.roasterNotes], ['Koffein', b.decaf ? 'entkoffeiniert' : ''], [recipeSource(b.roasterRecipe).label, recipeText(recipeSource(b.roasterRecipe).text)], ['Deine Notiz', b.notes]].filter(function (x) { return x[1]; });
     var url = /^https?:\/\//.test(b.infoSource || '') ? b.infoSource : '';
-    h += '<section class="karte liste"><details><summary><span>Über die Bohne</span></summary><div class="innen">' + info.map(function (i) { return '<div class="paar"><span>' + i[0] + '</span><span>' + esc(i[1]) + '</span></div>'; }).join('') +
+    var streak = 0; while (streak < list.length && hitS(flowOf(list[list.length - 1 - streak]))) streak++;
+    var last = list[list.length - 1], left = bagText(b), top = shots.reduce(function (m, s) { return Math.max(m, s.rating || 0); }, 0);
+    h += '<section class="karte liste">' + (list.length > 1 ? fold('Verlauf', streak > 1 ? 'die letzten ' + streak + ' Shots im Zielbereich' : 'zuletzt ' + num(flowOf(last), 1) + ' s, ' + verdict(flowOf(last)).word, '<div id="verlauf">' + chart(b) + '</div>') : '') +
+      '<details data-k="Bohne"><summary>' + foldHead('Über die Bohne', b.composition || b.origin || (info.length ? info[0][1] : 'noch keine Angaben')) + '</summary><div class="innen">' + info.map(function (i) { return '<div class="paar"><span>' + i[0] + '</span><span>' + esc(i[1]) + '</span></div>'; }).join('') +
       (url ? '<div class="paar"><span>Quelle</span><span><a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(url.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]) + '</a></span></div>' : '') +
       (info.length ? '' : '<p>Noch keine Angaben.</p>') + (can('search') && !url && !st.search[b.id] ? '<button class="link voll" data-action="search" data-id="' + esc(b.id) + '">Infos online suchen ›</button>' : '') + '<button class="link voll" data-action="nav" data-to="#/bean/' + esc(b.id) + '/edit">Bohne bearbeiten ›</button></div></details>';
-    h += '<details><summary><span>Packungen</span><span class="klein">' + bags.length + '</span></summary><div class="innen">' + bags.map(function (g) {
+    h += '<details data-k="Packungen"><summary>' + foldHead('Packungen', left ? left.p : bags.length ? count(bags.length, 'Packung', 'Packungen') : 'noch keine angelegt') + '</summary><div class="innen">' + bags.map(function (g) {
       var a = daysSince(g.roastDate);
       return '<div class="zeile"><span class="wachs"><span class="block fett">' + (g.roastDate ? 'Röstung ' + new Date(g.roastDate + 'T00:00:00').toLocaleDateString('de-DE') : 'Ohne Röstdatum') + '</span><span class="block klein">' + esc([a !== null ? ageText(a) + ' alt' : '', isNum(g.weightG) ? num(g.weightG, 0) + ' g' : '', isNum(g.priceEur) ? fixed(g.priceEur, 2) + ' €' : '', g.status].filter(Boolean).join(', ')) + '</span></span>' +
         (g.status !== 'leer' ? '<button class="link" data-action="bagEmpty" data-id="' + esc(g.id) + '">Als leer markieren</button>' : '') + '</div>';
     }).join('') + '<div class="felder' + (bags.length ? ' trenn' : '') + '" style="padding-top:12px"><b>Neue Packung</b>' + field('Röstdatum', '<input id="newbag-date" class="eingabe" type="date">') + '<div class="zwei">' + field('Gewicht in g', '<input id="newbag-weight" class="eingabe" type="number" inputmode="decimal" step="any">') + field('Preis in €', '<input id="newbag-price" class="eingabe" type="number" inputmode="decimal" step="any">') + '</div>' +
       '<button class="link" data-action="addBag" data-id="' + esc(b.id) + '">Packung anlegen ›</button></div></div></details>';
-    h += '<details' + (sess ? ' open' : '') + '><summary><span>Alle Shots</span><span class="klein">' + shots.length + '</span></summary><div class="innen liste">' + (withUndo('Shots', shots).filter(function (s) { return s.beanId === b.id; }).sort(byNew).map(function (s) { return shotLine(s, 'bean'); }).join('') || '<p>Noch keine Shots.</p>') + '</div></details></section>';
+    h += '<details data-k="Shots"' + (sess ? ' open' : '') + '><summary>' + foldHead('Alle Shots', shots.length ? shots.length + (top ? ', beste Note ' + num(top, 1) : '') : 'noch keine') + '</summary><div class="innen liste">' + (withUndo('Shots', shots).filter(function (s) { return s.beanId === b.id; }).sort(byNew).map(function (s) { return shotLine(s, 'bean'); }).join('') || '<p>Noch keine Shots.</p>') + '</div></details>' + placeCard + '</section>';
     return { title: b.name, sub: [b.roaster, b.roastLevel ? 'Röstgrad ' + ROAST[b.roastLevel] : ''].filter(Boolean).join(', '), body: h,
       foot: '<button class="pille breit" data-action="nav" data-to="#/shot?bean=' + esc(b.id) + '">' + (sess && !shotsOfSession(sess.id).length ? 'Ersten Shot erfassen' : 'Shot erfassen') + '</button>' };
   }
@@ -549,14 +688,14 @@
     for (var v = lo; v <= hi; v += step) grid += '<line x1="' + X0 + '" x2="324" y1="' + y(v) + '" y2="' + y(v) + '" stroke="var(--line)"/><text x="22" y="' + (y(v) + 4) + '" text-anchor="end">' + v + '</text>';
     var dots = re.map(function (r, i) {
       var d = new Date(r.createdAt), t = d.getDate() + '.' + (d.getMonth() + 1) + '.', lab = t !== prev && x(i) - lastX >= 34; prev = t; if (lab) lastX = x(i);
-      return '<g data-action="chartSel" data-i="' + i + '" style="cursor:pointer"><rect x="' + (X0 + W * i) + '" y="0" width="' + W + '" height="' + H + '" fill="transparent"/><circle cx="' + x(i) + '" cy="' + y(fl[i]) + '" r="' + (i === sel ? 5 : 3) + '" fill="var(--acc)"/>' + (lab ? '<text x="' + x(i) + '" y="170" text-anchor="middle">' + t + '</text>' : '') + '</g>';
+      return '<g data-action="chartSel" data-i="' + i + '" style="cursor:pointer"><rect x="' + (X0 + W * i) + '" y="0" width="' + W + '" height="' + H + '" fill="transparent"/><circle cx="' + x(i) + '" cy="' + y(fl[i]) + '" r="' + (i === sel ? 5 : 3) + '" fill="var(--acc)"/>' + (lab ? '<text x="' + Math.min(x(i), 308) + '" y="170" text-anchor="middle">' + t + '</text>' : '') + '</g>';
     }).join('');
     var arrow = function (d, i, label) { return '<button class="rund ohne" data-action="chartSel" data-i="' + i + '" aria-label="' + label + '"' + (i < 0 || i >= re.length ? ' disabled' : '') + '>' + icon(d) + '</button>'; };
-    return '<section class="karte"><h3 class="titel">Sekunden je Shot und dein Zielbereich</h3><div class="ablese">' + arrow('M15 5l-7 7 7 7', sel - 1, 'Shot davor') +
+    return '<div class="klein">Sekunden je Shot ab dem ersten Tropfen</div><div class="ablese">' + arrow('M15 5l-7 7 7 7', sel - 1, 'Shot davor') +
       '<span role="status"><b>' + dayText(s.createdAt) + ', ' + clock(s.createdAt) + '</b> Mahlgrad ' + gr(s.grind) + ', ' + num(fl[sel], 1) + ' s</span>' + arrow('M9 5l7 7-7 7', sel + 1, 'Shot danach') + '</div>' +
       '<svg class="bild" viewBox="0 0 324 ' + H + '" role="img" aria-label="Sekunden je Shot ab dem ersten Tropfen, ' + re.length + ' Shots. Zuletzt ' + num(fl[re.length - 1], 1) + ' Sekunden, Zielbereich ' + T.tMin + ' bis ' + T.tMax + '."><rect x="' + X0 + '" y="' + y(T.tMax) + '" width="' + XW + '" height="' + (y(T.tMin) - y(T.tMax)) + '" fill="var(--acc2)" stroke="var(--acc)" stroke-dasharray="3 3"/>' + grid +
       '<line x1="' + x(sel) + '" x2="' + x(sel) + '" y1="6" y2="150" stroke="var(--mute)"/><polyline points="' + fl.map(function (v, i) { return x(i) + ',' + y(v); }).join(' ') + '" fill="none" stroke="var(--acc)" stroke-width="1.5" stroke-linejoin="round"/>' + dots + '</svg>' +
-      '<div class="legende"><span><i></i>Shot</span><span><i class="band"></i>Zielbereich ' + T.tMin + '–' + T.tMax + '</span></div></section>';
+      '<div class="legende"><span><i></i>Shot</span><span><i class="band"></i>Zielbereich ' + T.tMin + '–' + T.tMax + '</span></div>';
   }
 
   /* ---------------- Ansicht: Report ---------------- */
@@ -577,18 +716,69 @@
     var g = {};
     beans.forEach(function (b) { var k = keyFn(b); if (k == null || k === '') return; (g[k] = g[k] || []).push(b.score); });
     var keys = order ? order.filter(function (k) { return g[k]; }) : Object.keys(g);
-    return keys.map(function (k) { var a = g[k]; var m = a.reduce(function (s, x) { return s + x; }, 0) / a.length; return { label: k, v: m, n: a.length }; });
+    return keys.map(function (k) { var a = g[k]; var m = a.reduce(function (s, x) { return s + x; }, 0) / a.length; return { label: k, v: m, n: a.length, a: a }; });
   }
   var NOTE_WORDS = [['Schokolade', /schoko|kakao|bitterschok|zartbitter/i], ['Nuss', /nuss|mandel|walnuss|macadamia|nougat|marzipan/i], ['Karamell', /karamell|toffee|kandis|honig|dattel/i],
     ['Beere', /beere|kirsche|frucht|apfel|grapefruit/i], ['Zitrus', /zitrus|zitron|grapefruit/i], ['Würzig', /würz|rauch|gewürz|süßholz|erdig|herb/i], ['Säurearm', /wenig säure|säurearm|sehr wenig säure/i]];
   function weekStart(d) { var x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+  /* Schnitt je Gruppe, dahinter jede Bohne einzeln. Überall dieselbe Achse von 1 bis 10. */
   function dotRows(items) {
     if (!items.length) return '<p>Noch zu wenig Daten.</p>';
-    var lo = Math.min(5, Math.floor(Math.min.apply(null, items.map(function (i) { return i.v; }))));
-    var ax = []; for (var i = lo; i <= 10; i += (10 - lo > 6 ? 3 : 1)) ax.push('<span>' + i + '</span>');
-    if (10 - lo > 6) { ax = [lo, L.round((lo + 10) / 2, 1), 10].map(function (n) { return '<span>' + num(n, 1) + '</span>'; }); }
-    return items.map(function (i) { return '<div class="punkte"><span><span class="block fett">' + esc(i.label) + '</span><span class="block klein">' + count(i.n, 'Bohne', 'Bohnen') + '</span></span><span class="bahn" aria-hidden="true"><i style="width:' + L.round((i.v - lo) / (10 - lo) * 100, 1) + '%"></i></span><span class="z">' + fixed(i.v, 1) + '</span></div>'; }).join('') +
-      '<div class="punkte achse" aria-hidden="true"><span></span><span>' + ax.join('') + '</span><span></span></div>';
+    var pct = function (v) { return L.round((Math.max(1, v) - 1) / 9 * 100, 1); };
+    return items.map(function (i) { return '<div class="punkte"><span><span class="block fett">' + esc(i.label) + '</span><span class="block klein">' + count(i.n, 'Bohne', 'Bohnen') + '</span></span><span class="bahn" aria-hidden="true">' + (i.a || []).map(function (v) { return '<u style="left:' + pct(v) + '%"></u>'; }).join('') + (i.n > 1 ? '<i style="left:' + pct(i.v) + '%"></i>' : '') + '</span><span class="z">' + fixed(i.v, 1) + '</span></div>'; }).join('') +
+      '<div class="punkte achse" aria-hidden="true"><span></span><span><span>1</span><span>4</span><span>7</span><span>10</span></span><span></span></div><div class="legende"><span><i></i>Schnitt</span><span><i class="grau hell"></i>einzelne Bohne</span></div>';
+  }
+  function gleich(list, best) {
+    var l = list.filter(function (x) { return x.n >= 3; }); if (l.length < 2) return 'noch zu wenig Bohnen';
+    var v = l.map(function (x) { return x.v; }), lo = Math.min.apply(null, v), hi = Math.max.apply(null, v);
+    return hi - lo < .5 ? 'etwa gleich, ' + fixed(lo, 1) + ' bis ' + fixed(hi, 1) : best.label + ' vorn, ' + fixed(best.v, 1) + ' aus ' + best.n + ' Bohnen';
+  }
+  /* 1. Zielbereich und Geschmack: nur Shots, bei denen erster Tropfen und Geschmack wirklich erfasst sind */
+  function tasted() { return all('Shots').filter(function (s) { return isNum(s.firstDropS) && isNum(s.timeS) && !imported(s); }).sort(byNew).slice(0, 60).reverse(); }
+  function tasteDots(list) {
+    var k = 'geschmack', on = st.dot && st.dot.k === k, sel = on ? dotPick(k, list) : -1, fl = list.map(flowOf), T = L.TARGET, ax = secAxis(fl, 20, 50); ax.lo = Math.min(ax.lo, 15);
+    var x = function (v) { return 86 + (v - ax.lo) / (ax.hi - ax.lo) * 222; }, Y = [30, 74, 118], bin = {}, row = function (s) { return s.balance > 0 ? 0 : s.balance < 0 ? 2 : 1; }, key = function (s, i) { return row(s) + '|' + Math.round(fl[i] / 1.5); };
+    list.forEach(function (s, i) { var q = key(s, i); (bin[q] = bin[q] || []).push(i); });
+    var s0 = list[sel], text = s0 ? '<b>' + dayText(s0.createdAt) + '</b> ' + esc((get('Beans', s0.beanId) || { name: 'Gelöschte Bohne' }).name) + ', ' + num(fl[sel], 1) + ' s, ' + BAL[s0.balance] : '<b>' + count(list.length, 'Shot', 'Shots') + '</b> mit Zeit und Geschmack';
+    return dotLine(k, list, sel < 0 ? list.length : sel, text) + dotSvg(k, 164, 'Geschmack nach Sekunden ab dem ersten Tropfen, ' + count(list.length, 'Shot', 'Shots') + '.',
+      band(x(T.tMin), 4, x(T.tMax) - x(T.tMin), 136) + ['bitter', 'ausgewogen', 'sauer'].map(function (w, i) { return '<line x1="86" x2="318" y1="' + Y[i] + '" y2="' + Y[i] + '" stroke="var(--line)"/><text x="0" y="' + (Y[i] + 4) + '" class="mittel">' + w + '</text>'; }).join('') +
+      list.map(function (s, i) { var q = bin[key(s, i)]; return dot(s, x(fl[i]), Y[row(s)] - q.indexOf(i) * Math.min(11, 24 / Math.max(1, q.length - 1)), i === sel ? 7 : 5, 'p' + (hitS(fl[i]) ? ' an' : '') + (i === sel ? ' wahl' : '')); }).join('') + secTicks(ax, x, 158)) +
+      '<div class="legende"><span><i></i>im Ziel, ' + T.tMin + '–' + T.tMax + ' s</span><span><i class="grau"></i>außerhalb</span>' + (sel >= 0 ? '<span><i class="ring"></i>gewählter Shot</span>' : '') + '</div>';
+  }
+  function tasteCard() {
+    var pool = tasted(), list = pool.filter(function (s) { return isNum(s.balance); }), miss = pool.length - list.length, ok = function (l) { return l.filter(function (s) { return s.balance === 0; }).length; };
+    var inn = list.filter(function (s) { return hitS(flowOf(s)); }), out = list.filter(function (s) { return !hitS(flowOf(s)); }), a = ok(inn), b = ok(out), t, p;
+    if (!list.length) return '<section class="karte"><div class="klein">1. Was macht deinen Espresso gut?</div><p class="z antwort" style="margin-top:4px">Noch zu wenig Angaben</p><p>Gib beim Shot an, ob er sauer oder bitter schmeckt. Dann siehst du hier, welche Zeit dir schmeckt.</p></section>';
+    if (inn.length < 3 || out.length < 3) { t = 'Noch zu wenig Shots'; p = 'Mit Geschmack erfasst: ' + inn.length + ' im Zielbereich, ' + out.length + ' außerhalb. Ab je 3 gibt es eine Antwort.'; }
+    else { var w = a / inn.length - b / out.length, sure = L.fisher(a, inn.length, b, out.length) < .05; t = w > 0 && sure ? 'Dein Zielbereich lohnt sich' : 'Noch kein klarer Zusammenhang'; p = 'Im Zielbereich ' + (a === 1 ? 'war ' : 'waren ') + a + ' von ' + inn.length + ' Shots ausgewogen, außerhalb ' + (w > 0 && sure ? 'nur ' : '') + b + ' von ' + out.length + '.'; }
+    var beans = unique(list.map(function (s) { return s.beanId; })).length;
+    return '<section class="karte"><div class="klein">1. Was macht deinen Espresso gut?</div><p class="z antwort" style="margin-top:4px">' + t + '</p><p>' + p + '</p><div data-bildnr="geschmack">' + tasteDots(list) + '</div><p class="klein" style="margin-top:10px">Muster aus ' + count(list.length, 'Shot', 'Shots') + ' mit ' + count(beans, 'Bohne', 'Bohnen') + ', kein Beweis.' + (miss ? ' Bei ' + miss + (miss === 1 ? ' weiteren fehlt' : ' weiteren fehlt') + ' der Geschmack.' : '') + '</p></section>';
+  }
+  /* 2. Aromen: Unterschied zu den übrigen Bohnen mit Unsicherheit */
+  function aromaDiffs(rated) {
+    return NOTE_WORDS.map(function (w) {
+      var yes = [], no = []; rated.forEach(function (b) { if (b.roasterNotes) (w[1].test(b.roasterNotes) ? yes : no).push(b.score); });
+      return Object.assign({ label: w[0], n: yes.length }, yes.length >= 3 && no.length >= 3 ? L.diff(yes, no) : { d: null });
+    }).filter(function (x) { return x.d !== null; }).sort(function (x, y) { return y.d - x.d; });
+  }
+  function aromaPic(items) {
+    var sel = st.aroma ? items.filter(function (i) { return i.label === st.aroma; })[0] : null, R = Math.max(2, Math.ceil(items.reduce(function (m, i) { return Math.max(m, Math.abs(i.d) + i.e); }, 0))), H = items.length * 44, x = function (d) { return 208 + d / R * 108; };
+    var sg = function (v) { return (v > 0 ? '+' : v < 0 ? '−' : '') + fixed(Math.abs(v), 1); };
+    var ab = sel ? '<b>' + sel.label + '</b> Schnitt ' + fixed(sel.m, 1) + ', übrige ' + fixed(sel.o, 1) : '<b>Null</b> heißt: wie die übrigen Bohnen';
+    return '<div class="ablese"><span role="status">' + ab + '</span></div><svg class="bild" viewBox="0 0 324 ' + (H + 34) + '" role="group" aria-label="Unterschied der Noten je Aroma"><text x="100" y="10">schmeckt weniger</text><text x="324" y="10" text-anchor="end">schmeckt besser</text><line x1="208" x2="208" y1="16" y2="' + (H + 16) + '" stroke="var(--mute)"/>' +
+      items.map(function (i, n) {
+        var y = 38 + n * 44, on = sel === i;
+        return '<g data-action="aroma" data-v="' + i.label + '" role="button" tabindex="0" aria-label="' + i.label + ', ' + i.n + ' Bohnen, Unterschied ' + sg(i.d) + '" style="cursor:pointer"><rect x="0.75" y="' + (y - 21) + '" width="322.5" height="42" rx="8" fill="' + (on ? 'var(--s-neutral)' : 'transparent') + '"' + (on ? ' stroke="var(--ink)" stroke-width="1.5"' : '') + '/><text x="6" y="' + (y - 2) + '" class="stark">' + i.label + '</text><text x="6" y="' + (y + 13) + '">' + count(i.n, 'Bohne', 'Bohnen') + '</text>' +
+          '<line x1="' + L.round(x(i.d - i.e), 1) + '" x2="' + L.round(x(i.d + i.e), 1) + '" y1="' + y + '" y2="' + y + '" stroke="var(' + (i.sure ? '--acc' : '--u') + ')" stroke-width="6" stroke-linecap="round" opacity=".45"/><circle cx="' + L.round(x(i.d), 1) + '" cy="' + y + '" r="6" class="p' + (i.sure ? ' an' : '') + '"/></g>';
+      }).join('') + [-R, 0, R].map(function (v, i) { return '<text x="' + x(v) + '" y="' + (H + 30) + '" text-anchor="' + ['start', 'middle', 'end'][i] + '">' + (v ? (v > 0 ? '+' : '−') + Math.abs(v) + (v === R ? ' Punkte' : '') : '0') + '</text>'; }).join('') + '</svg>' +
+      '<div class="legende">' + (items.some(function (i) { return i.sure; }) ? '<span><i></i>klarer Unterschied</span>' : '') + (items.some(function (i) { return !i.sure; }) ? '<span><i class="grau"></i>kann Zufall sein</span>' : '') + '<span><i class="spanne"></i>Unsicherheit</span></div>';
+  }
+  function aromaCard(items) {
+    var t = 'Noch zu wenig Noten', p = 'Bewerte mehr Bohnen, dann siehst du hier, was dir schmeckt.', up = items.filter(function (i) { return i.sure && i.d > 0; })[0], down = items.filter(function (i) { return i.sure && i.d < 0; }).pop();
+    if (up) { t = up.label + ' schmeckt dir besser'; p = 'Im Schnitt ' + fixed(up.d, 1) + ' Punkte mehr als bei den übrigen Bohnen.'; }
+    else if (down) { t = down.label + ' schmeckt dir weniger'; p = 'Im Schnitt ' + fixed(-down.d, 1) + ' Punkte weniger als bei den übrigen Bohnen.'; }
+    else if (items.length) { t = 'Noch keins klar vorn'; p = items[0].d > 0 ? items[0].label + ' liegt leicht vorn, der Abstand kann Zufall sein.' : 'Die Unterschiede können Zufall sein.'; }
+    return '<section class="karte"><div class="klein">2. Welche Aromen liegen dir?</div><p class="z aussage" style="margin:4px 0 6px">' + t + '</p><p>' + p + '</p>' + (items.length ? '<div data-bildnr="aroma">' + aromaPic(items) + '</div><p class="klein" style="margin-top:10px">Aromen laut Rösterei, Noten von dir.</p>' : '') + '</section>';
   }
   function weekChart(shots) {
     var X = 26, W = 324, H = 140, B = 118, n = 12, now = weekStart(Date.now()), counts = [];
@@ -603,32 +793,29 @@
           (i % 4 === 3 ? '<text x="' + (x + bw / 2) + '" y="' + (B + 16) + '" text-anchor="' + (i === n - 1 ? 'end' : 'middle') + '"' + (i === n - 1 ? ' dx="12"' : '') + '>ab ' + dm(w.start) + '</text>' : '');
       }).join('') + '</svg>';
   }
-  function tile(k, v, x) { return '<div class="karte"><div class="klein">' + esc(k) + '</div><div class="z">' + esc(v) + '</div><div class="klein">' + esc(x) + '</div></div>'; }
-  function fold(title, inner) { return '<details><summary><span>' + esc(title) + '</span></summary><div class="innen">' + inner + '</div></details>'; }
+  function foldHead(t, sub) { return '<span><span class="block">' + esc(t) + '</span><span class="block klein">' + esc(sub) + '</span></span>'; }
+  function fold(title, sub, inner, open) { return '<details data-k="' + esc(title) + '"' + (open ? ' open' : '') + '><summary>' + foldHead(title, sub) + '</summary><div class="innen">' + inner + '</div></details>'; }
   function viewReport() {
     var shots = all('Shots'), beans = all('Beans');
     if (!shots.length) return '<section class="karte"><p class="z aussage">Noch keine Shots</p><p style="margin-top:6px">Sobald du Shots erfasst, siehst du hier deine Auswertung.</p></section>';
     var rated = beans.map(function (b) { return Object.assign({}, b, { score: beanScore(b) }); }).filter(function (b) { return isNum(b.score) && b.score > 0; });
     var top = rated.slice().sort(function (a, b) { return b.score - a.score; }), desc = function (a, b) { return b.v - a.v; }, big = function (x) { return x.n >= 3; };
-    var words = NOTE_WORDS.map(function (w) { var l = rated.filter(function (b) { return w[1].test(b.roasterNotes || ''); }); return { label: w[0], n: l.length, v: l.length ? l.reduce(function (s, b) { return s + b.score; }, 0) / l.length : 0 }; }).filter(big).sort(desc);
     var rl = groupAvg(rated, function (b) { return b.roastLevel ? ROAST[b.roastLevel] : null; }, ROAST.slice(1));
     var rb = groupAvg(rated, function (b) { var p = robustaPct(b.composition); return p == null ? null : p === 0 ? '100 % Arabica' : p <= 25 ? 'bis 25 % Robusta' : p < 50 ? '26–49 % Robusta' : 'ab 50 % Robusta'; }, ['100 % Arabica', 'bis 25 % Robusta', '26–49 % Robusta', 'ab 50 % Robusta']);
     var ro = groupAvg(rated, function (b) { return (b.roaster || '').replace(/ \(.*\)/, '') || null; }).filter(function (r) { return r.n > 1 || rated.length < 15; }).sort(desc);
     var bl = rl.filter(big).sort(desc)[0], bb = rb.filter(big).sort(desc)[0];
-    var line = [words.length > 2 && words[0].v - words[2].v < .3 ? 'Der Vorsprung ist klein.' : '', bl ? 'Beim Röstgrad liegt ' + bl.label + ' vorn' + (bb ? ', bei der Mischung ' + bb.label : '') + '.' : ''].filter(Boolean).join(' ');
-    var h = '<section class="karte"><p class="z aussage">' + (words.length > 1 ? esc(words[0].label + ' und ' + words[1].label) + ' schmecken dir am besten' : 'Noch zu wenig Noten für dein Geschmacksprofil') + '</p><p style="margin-top:6px;color:var(--mute)">' + esc(line || 'Bewerte mehr Bohnen, dann siehst du hier, was dir schmeckt.') + '</p></section>';
+    var h = tasteCard() + aromaCard(aromaDiffs(rated));
     var last30 = shots.filter(function (s) { return s.source !== 'import' && Date.now() - new Date(s.createdAt).getTime() < 30 * 864e5; }).length;
-    var dr = shots.filter(function (s) { return s.drink && !imported(s); }).sort(byNew).slice(0, 12), best = top.length ? top.filter(function (b) { return b.score === top[0].score; }) : [];
-    h += '<div class="zwei">' + tile('Shots', last30, 'in den letzten 30 Tagen') + tile('Bohnen', rated.length, 'von ' + beans.length + ' bewertet') + tile('Getränk', dr.length ? dr.filter(function (s) { return s.drink === 'milk'; }).length + ' von ' + dr.length : '–', 'zuletzt mit Milch') +
-      tile(best.length > 1 ? 'Beste Bohnen' : 'Beste Bohne', top.length ? num(top[0].score, 1) : '–', best.slice(0, 2).map(function (b) { return b.name; }).join(', ') + (best.length > 2 ? ' und ' + (best.length - 2) + ' weitere' : '')) + '</div>';
-    h += '<section class="karte"><h2 class="titel">Deine Note nach Aroma</h2><p class="klein" style="margin-bottom:8px">Schnitt aus deinen Noten, Aromen laut Rösterei</p>' + dotRows(words) + '</section>';
+    var dr = shots.filter(function (s) { return s.drink && !imported(s); }).sort(byNew).slice(0, 12), best = top.length ? top.filter(function (b) { return b.score === top[0].score; }) : [], ro3 = ro.filter(big)[0] || ro[0];
+    var wk = function (n) { var t = weekStart(Date.now()); t.setDate(t.getDate() - 7 * n); return shots.filter(function (s) { return s.source !== 'import' && weekStart(s.createdAt).getTime() === t.getTime(); }).length; };
     var sess = all('Sessions').filter(function (s) { return s.status === 'fertig'; }), spS = sess.map(function (s) { return shotsOfSession(s.id).length; }), flows = shots.map(flowOf).filter(isNum), ratios = shots.map(L.ratioOf).filter(isNum), step = sps();
     var pair = function (a, b) { return '<div class="paar weit"><span>' + a + '</span><span class="z">' + b + '</span></div>'; };
-    h += '<section class="karte liste">' + fold('Nach Röstgrad', dotRows(rl)) + fold('Nach Mischung', dotRows(rb)) +
-      fold('Beste Bohnen', '<div class="liste">' + top.slice(0, 10).map(function (b) { return '<button class="zeile" data-action="nav" data-to="#/bean/' + esc(b.id) + '">' + pic(b) + '<span class="wachs"><span class="block fett zweizeilig">' + esc(b.name) + '</span><span class="block klein kurz">' + esc((b.roaster || 'Rösterei fehlt').replace(/ \(.*\)/, '')) + '</span></span><span class="wert"><span class="z">' + num(b.score, 1) + '</span></span>' + ARROW + '</button>'; }).join('') + '</div>') +
-      fold('Beste Röstereien', dotRows(ro.slice(0, 10)) + (rated.length >= 15 ? '<p class="klein" style="margin-top:8px">Nur Röstereien mit mindestens 2 bewerteten Bohnen.</p>' : '')) +
-      fold('Shots pro Woche', weekChart(shots.filter(function (s) { return s.source !== 'import'; }))) +
-      fold('Dial-In in Zahlen', pair('Abgeschlossene Dial-Ins', sess.length) + pair('Shots je Dial-In im Schnitt', spS.length ? fixed(spS.reduce(function (a, b) { return a + b; }, 0) / spS.length, 1) : '–') + pair('Übliche Zeit ab erstem Tropfen', flows.length ? num(L.median(flows), 1) + ' s' : '–') + pair('Übliches Verhältnis', ratios.length ? '1 zu ' + num(L.median(ratios), 1) : '–') + (step ? pair('Ein Schritt am Mahlgrad ändert etwa', num(step, 1) + ' s') : '')) + '</section>';
+    h += '<section class="karte liste">' +
+      fold(best.length > 1 ? 'Beste Bohnen' : 'Beste Bohne', best.length ? best.slice(0, 2).map(function (b) { return b.name; }).join(', ') + (best.length > 2 ? ' und ' + (best.length - 2) + ' weitere' : '') + ', Note ' + num(top[0].score, 1) : 'noch keine Note', '<div class="liste">' + top.slice(0, 10).map(function (b) { return '<button class="zeile" data-action="nav" data-to="#/bean/' + esc(b.id) + '">' + pic(b) + '<span class="wachs"><span class="block fett zweizeilig">' + esc(b.name) + '</span><span class="block klein kurz">' + esc((b.roaster || 'Rösterei fehlt').replace(/ \(.*\)/, '')) + '</span></span><span class="wert"><span class="z">' + num(b.score, 1) + '</span></span>' + ARROW + '</button>'; }).join('') + '</div>') +
+      fold('Röstereien', ro3 ? ro3.label + ' ' + fixed(ro3.v, 1) + ' aus ' + count(ro3.n, 'Bohne', 'Bohnen') : 'noch zu wenig Bohnen', dotRows(ro.slice(0, 10)) + (rated.length >= 15 ? '<p class="klein" style="margin-top:8px">Nur Röstereien mit mindestens 2 bewerteten Bohnen.</p>' : '')) +
+      fold('Röstgrad', gleich(rl, bl), dotRows(rl)) + fold('Mischung', gleich(rb, bb), dotRows(rb)) +
+      fold('Shots pro Woche', 'diese Woche ' + wk(0) + ', letzte Woche ' + wk(1), weekChart(shots.filter(function (s) { return s.source !== 'import'; }))) +
+      fold('Dial-In in Zahlen', spS.length ? 'im Schnitt ' + fixed(spS.reduce(function (a, b) { return a + b; }, 0) / spS.length, 1) + ' Shots bis zum Rezept' : 'noch kein Dial-In abgeschlossen', pair('Shots in den letzten 30 Tagen', last30) + pair('Bewertete Bohnen', rated.length + ' von ' + beans.length) + pair('Zuletzt mit Milch', dr.length ? dr.filter(function (s) { return s.drink === 'milk'; }).length + ' von ' + dr.length : '–') + pair('Abgeschlossene Dial-Ins', sess.length) + pair('Shots je Dial-In im Schnitt', spS.length ? fixed(spS.reduce(function (a, b) { return a + b; }, 0) / spS.length, 1) : '–') + pair('Übliche Zeit ab erstem Tropfen', flows.length ? num(L.median(flows), 1) + ' s' : '–') + pair('Übliches Verhältnis', ratios.length ? '1 zu ' + num(L.median(ratios), 1) : '–') + (step ? pair('Ein Schritt am Mahlgrad ändert etwa', num(step, 1) + ' s') : '')) + '</section>';
     return h;
   }
 
@@ -854,6 +1041,14 @@
   }
 
   /* ---------------- Aktionen ---------------- */
+  /* Nur das eine Bild neu zeichnen, damit nichts springt */
+  function redraw(k) {
+    var el = $('[data-bildnr="' + k + '"]'), b = get('Beans', k.replace(/^(zeit|mahl)-/, '')), l = b ? timed(b) : null; if (!el) return;
+    if (k === 'geschmack') el.innerHTML = tasteDots(tasted().filter(function (s) { return isNum(s.balance); }));
+    else if (k === 'aroma') el.innerHTML = aromaPic(aromaDiffs(all('Beans').map(function (x) { return Object.assign({}, x, { score: beanScore(x) }); }).filter(function (x) { return x.score > 0; })));
+    else if (l && /^zeit-/.test(k)) el.innerHTML = timeDots(b, l);
+    else if (l) { var gs = grindGroups(l); el.innerHTML = grindDots(b, l, gs, bestGrind(gs)); }
+  }
   var actions = {
     nav: function (d) { go(d.to); },
     syncNow: function () { syncNow(true); },
@@ -861,6 +1056,16 @@
     close: function () { go(st.back || '#/'); },
     closeOutside: function () { if (!st.dirty && !st.sw) go(st.back || '#/'); else toast('Du hast noch nicht gespeichert. Zum Verwerfen oben rechts schließen.', true); },
     chartSel: function (d) { var i = Number(d.i); if (i < 0) return; st.sel = i; $('#verlauf').innerHTML = chart(get('Beans', st.route.id)); },
+    dotGo: function (d) { if (!d.i) return; st.dot = { k: d.k, i: d.i }; redraw(d.k); var el = $('[data-bildnr="' + d.k + '"]'), b = el && el.querySelectorAll('.ablese button'); if (b && d.dir) b[d.dir].focus(); },
+    dotTap: function (d, el, e) {
+      var p = [].map.call(el.querySelectorAll('circle[data-i]'), function (c) { var r = c.getBoundingClientRect(); return { i: c.dataset.i, d: Math.hypot(r.left + r.width / 2 - e.clientX, r.top + r.height / 2 - e.clientY) }; }).sort(function (a, b) { return a.d - b.d; })[0];
+      if (!p || p.d > 44) st.dot = null; else st.dot = st.dot && st.dot.k === d.k && st.dot.i === p.i ? null : { k: d.k, i: p.i };
+      redraw(d.k);
+    },
+    aroma: function (d) { st.aroma = st.aroma === d.v ? null : d.v; redraw('aroma'); var g = $('[data-action="aroma"][data-v="' + d.v + '"]'); if (g) g.focus({ preventScroll: true }); },
+    refTake: function (d) { var b = get('Beans', d.id); st.refUndo = { id: b.id, old: b.referenceShotId }; put('Beans', { id: b.id, referenceShotId: d.shot }); render(); },
+    refKeep: function (d) { settings.keepRef = settings.keepRef || {}; settings.keepRef[d.id] = d.shot; saveSettings(); st.refUndo = { id: d.id, kept: true }; render(); },
+    refUndo: function () { var u = st.refUndo; st.refUndo = null; if (!u) return; if (u.kept) { delete settings.keepRef[u.id]; saveSettings(); } else put('Beans', { id: u.id, referenceShotId: u.old }); render(); },
     listSort: function (d) { st.listSort = d.v; render(); },
     useGrind: function (d) { var f = $('form[data-submit="saveShot"]'), el = f.grind; if (d.dose) f.doseIn.value = comma(Number(d.dose), 1); el.value = comma(Number(d.v), Math.max(1, (String(d.v).split('.')[1] || '').length)); st.dirty = true; updateRatio(); },
     undo: function () {
@@ -1154,7 +1359,7 @@
   document.addEventListener('click', function (e) {
     var el = e.target.closest('[data-action]'); if (!el) return;
     e.preventDefault(); e.stopPropagation();
-    var fn = actions[el.getAttribute('data-action')]; if (fn) fn(el.dataset, el);
+    var fn = actions[el.getAttribute('data-action')]; if (fn) fn(el.dataset, el, e);
   });
   document.addEventListener('input', function (e) {
     var k = e.target.getAttribute('data-input'); if (!k) return;
@@ -1163,6 +1368,7 @@
     updateRatio(); if (k === 'timeS') showTime(); if (k === 'firstDropS') setDrop();
   });
   document.addEventListener('input', function (e) { var f = e.target.closest('#form'); if (f) { st.dirty = true; if (f.dataset.submit === 'saveBean') showTwin(f); } });
+  document.addEventListener('keydown', function (e) { var t = e.target; if ((e.key === 'Enter' || e.key === ' ') && t.getAttribute && t.getAttribute('data-action') === 'aroma') { e.preventDefault(); actions.aroma(t.dataset); } });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && document.documentElement.classList.contains('offen')) actions.closeOutside(); });
   document.addEventListener('change', function (e) {
     if (e.target.name === 'beanId') { var pb = e.target.parentNode.querySelector('[data-bild]'), nb = get('Beans', e.target.value); if (pb && nb) pb.outerHTML = pic(nb); }

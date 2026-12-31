@@ -23,6 +23,20 @@
     var m = Math.floor(s.length / 2);
     return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
   }
+  function mean(a) { return a.reduce(function (s, x) { return s + x; }, 0) / a.length; }
+  function vari(a) { var m = mean(a); return a.length < 2 ? 0 : a.reduce(function (s, x) { return s + (x - m) * (x - m); }, 0) / (a.length - 1); }
+  /** Unterschied zweier Gruppen: d = Abstand, e = Unsicherheit (zwei Standardfehler), sure = Null liegt außerhalb. */
+  function diff(yes, no) {
+    var m = mean(yes), o = mean(no), e = 2 * Math.max(.2, Math.sqrt(vari(yes) / yes.length + vari(no) / no.length));
+    return { d: m - o, e: e, m: m, o: o, sure: Math.abs(m - o) > e };
+  }
+  /** Wie wahrscheinlich sind a von n gegen b von m Treffer (oder mehr) durch Zufall? Exakter Test nach Fisher, einseitig. */
+  function fisher(a, n, b, m) {
+    var lf = [0]; for (var i = 1; i <= n + m; i++) lf[i] = lf[i - 1] + Math.log(i);
+    var ch = function (x, y) { return lf[x] - lf[y] - lf[x - y]; }, k = a + b, p = 0;
+    for (var j = a; j <= Math.min(n, k); j++) if (k - j <= m) p += Math.exp(ch(n, j) + ch(m, k - j) - ch(n + m, k));
+    return p;
+  }
   function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
   function isNum(v) { return typeof v === 'number' && isFinite(v); }
   function isBlank(v) { return v === null || v === undefined || v === false || String(v) === ''; }
@@ -510,6 +524,7 @@
   }
 
   var api = {
+    diff: diff, fisher: fisher,
     TABLES: TABLES, TARGET: TARGET, DOSE: DOSE, normalizeRow: normalizeRow, mergeServer: mergeServer, stock: stock, findTwin: findTwin,
     legacyToRows: legacyToRows, secondsPerStep: secondsPerStep, suggestNext: suggestNext,
     startRecipe: startRecipe, median: median, round: round, ratioOf: ratioOf
