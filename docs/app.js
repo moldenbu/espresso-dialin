@@ -532,7 +532,7 @@
       dotSvg(k, H + 32, 'Passender Mahlgrad je Tag seit dem Öffnen, ' + count(D.bags.length, 'Packung', 'Packungen') + ', ' + count(list.length, 'Shot', 'Shots') + '.',
         '<defs><clipPath id="driftclip"><rect x="34" y="4" width="' + (X1 - 30) + '" height="' + (H - 8) + '"/></clipPath></defs><g clip-path="url(#driftclip)"><path d="M' + r(x(0)) + ' ' + r(y(0)) + 'L' + r(x(end)) + ' ' + r(y((D.k + D.e) * end)) + 'L' + r(x(end)) + ' ' + r(y((D.k - D.e) * end)) + 'Z" fill="var(--u)" opacity=".18"/></g>' + grid + dots +
         '<g clip-path="url(#driftclip)"><line x1="' + r(x(0)) + '" y1="' + r(y(0)) + '" x2="' + r(x(end)) + '" y2="' + r(y(D.k * end)) + '" stroke="var(--ink)" stroke-width="2.5"/><line x1="' + r(x(0)) + '" y1="' + r(y(0)) + '" x2="' + r(x(max)) + '" y2="' + r(y(D.test * max)) + '" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="2 4"/></g>' +
-        '<text x="' + X1 + '" y="16" text-anchor="end">gröber</text><text x="' + X1 + '" y="' + (H - 4) + '" text-anchor="end">feiner</text>' + tx + '<text x="34" y="' + (H + 29) + '">Tag seit dem Öffnen oder dem ersten Shot</text>') +
+        '<text x="' + X1 + '" y="24" text-anchor="end">gröber</text><text x="' + X1 + '" y="' + (H - 15) + '" text-anchor="end">feiner</text>' + tx + '<text x="34" y="' + (H + 29) + '">Tag seit dem Öffnen oder dem ersten Shot</text>') +
       '<div class="legende"><span><i></i>aktuelle Packung</span>' + (D.bags.length > 1 ? '<span><i class="grau"></i>andere Packungen</span>' : '') + '<span><i class="trend"></i>alle zusammen</span><span><i class="spanne"></i>' + (sure ? 'Unsicherheit' : 'noch unsicher') + '</span><span><i class="trend offen"></i>Test einer Rösterei</span></div>';
   }
   function driftCard() {
