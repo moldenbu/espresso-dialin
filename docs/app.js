@@ -498,6 +498,68 @@
       (ys.length && Math.max.apply(null, ys) - Math.min.apply(null, ys) > 1 ? '<p class="klein" style="padding:4px 0 10px">Die Espressomenge war nicht immer gleich. Auch sie verändert die Zeit.</p>' : '') + '</section>';
   }
 
+  /* ---------------- Drift: feiner mahlen, je länger die Packung offen ist? ---------------- */
+  function driftOpts(g) { return { step: grindStep(), smallerIsFiner: settings.smallerIsFiner, secPerStep: sps(), openedDate: g && g.openedDate }; }
+  /* Eine Gruppe je Packung. Shots ohne Packung zählen je Sorte zusammen. */
+  function driftBags() {
+    var m = {}; all('Shots').forEach(function (s) { if (imported(s) || !get('Beans', s.beanId)) return; var k = s.beanId + '|' + (s.bagId || ''); (m[k] = m[k] || []).push(s); });
+    return Object.keys(m).map(function (k) { var i = k.split('|'), g = get('Bags', i[1]); return { b: get('Beans', i[0]), g: g, d: L.drift(m[k], driftOpts(g)) }; }).filter(function (x) { return x.d; })
+      .sort(function (x, y) { return byNew(x.d.pts[x.d.pts.length - 1].s, y.d.pts[y.d.pts.length - 1].s); });
+  }
+  function driftOf(b) { return driftBags().filter(function (x) { return x.b.id === b.id; })[0] || null; }
+  function perWeek(d) { return Math.abs(d.perDay) * 7 / d.secPerStep; }
+  function stepsText(n) { n = Math.round(n * 2) / 2; return n < .5 ? 'weniger als einen halben Schritt' : n === .5 ? 'einen halben Schritt' : n === 1 ? 'einen Schritt' : num(n, 1) + ' Schritte'; }
+  function driftAnswer(d) {
+    var n = count(d.n, 'Shot', 'Shots'), days = count(Math.max(1, Math.round(d.days)), 'Tag', 'Tagen');
+    if (d.state === 'feiner') return { t: 'Ja, du musst feiner mahlen', p: 'Bisher etwa ' + stepsText(perWeek(d)) + ' pro Woche, aus ' + n + ' in ' + days + '.' };
+    if (d.state === 'groeber') return { t: 'Nein, eher gröber', p: 'Derselbe Mahlgrad läuft in dieser Packung mit der Zeit langsamer.' };
+    if (d.state === 'gleich') return { t: 'Nein, es bleibt etwa gleich', p: 'Der passende Mahlgrad hat sich in ' + days + ' kaum verändert.' };
+    if (d.state === 'offen') return { t: 'Noch nicht zu erkennen', p: 'Die Shots schwanken stärker, als sich der Mahlgrad in ' + days + ' verschoben hat.' };
+    return { t: Math.abs(d.perDay) > d.err ? 'Bisher eher ' + (d.perDay < 0 ? 'feiner' : 'gröber') + ', noch unsicher' : 'Noch zu früh', p: n + ' in ' + days + '. Für eine Antwort braucht es mindestens ' + [d.n < L.DRIFT.minShots ? L.DRIFT.minShots + ' Shots' : '', d.days < L.DRIFT.minDays ? L.DRIFT.minDays + ' Tage' : ''].filter(Boolean).join(' und ') + '.' };
+  }
+  function driftPic(b, d) {
+    var k = 'drift-' + b.id, pts = d.pts.filter(function (p) { return p.use; }), list = pts.map(function (p) { return p.s; }), sel = dotPick(k, list), ls = list.length - 1, H = 150, st2 = grindStep(), q = pts[sel];
+    var ys = pts.map(function (p) { return p.g; }).concat([d.line(d.from), d.line(d.to)]), lo = Math.floor(Math.min.apply(null, ys) / st2 - .2) * st2, hi = Math.ceil(Math.max.apply(null, ys) / st2 + .2) * st2, max = Math.max(7, Math.ceil(d.to));
+    var y = function (v) { return 10 + (hi - v) / (hi - lo) * (H - 20); }, x = function (v) { return 44 + v / max * 270; }, grid = '', every = Math.ceil((hi - lo) / st2 / 4);
+    for (var i = 0; lo + i * st2 <= hi + 1e-6; i += every) { var v = lo + i * st2; grid += '<line x1="38" x2="324" y1="' + L.round(y(v), 1) + '" y2="' + L.round(y(v), 1) + '" stroke="var(--line)"/><text x="30" y="' + L.round(y(v) + 4, 1) + '" text-anchor="end">' + gr(L.round(v, 2)) + '</text>'; }
+    var sd = max > 14 ? 7 : max > 7 ? 2 : 1, tx = ''; for (i = 0; i < max; i += sd) tx += '<text x="' + L.round(x(i + .5), 1) + '" y="' + (H + 14) + '" text-anchor="middle">' + (i + 1) + '</text>';
+    var sure = d.state === 'feiner' || d.state === 'groeber';
+    return dotLine(k, list, sel, '<b>' + dayText(q.s.createdAt) + ', ' + clock(q.s.createdAt) + '</b> ' + gr(q.s.grind) + ' lief ' + num(flowOf(q.s), 1) + '\u00a0s, gepasst hätte ca. ' + gr(L.round(q.g, 2))) +
+      '<div class="klein">Passender Mahlgrad je Shot, unten ist ' + (settings.smallerIsFiner ? 'feiner' : 'gröber') + '</div>' +
+      dotSvg(k, H + 32, 'Passender Mahlgrad je Tag seit ' + (d.opened ? 'dem Öffnen' : 'dem ersten Shot') + ', ' + count(list.length, 'Shot', 'Shots') + '.', grid +
+        '<line x1="' + L.round(x(d.from), 1) + '" y1="' + L.round(y(d.line(d.from)), 1) + '" x2="' + L.round(x(d.to), 1) + '" y2="' + L.round(y(d.line(d.to)), 1) + '" stroke="var(--ink)" stroke-width="2"' + (sure ? '' : ' stroke-dasharray="5 4"') + '/>' +
+        pts.map(function (p, i) { return dot(p.s, x(p.day), y(p.g), i === ls ? 7 : 5, 'p' + (i === ls ? ' an' : '') + (i === sel ? ' wahl' : '')); }).join('') + tx +
+        '<text x="44" y="' + (H + 29) + '">Tag seit ' + (d.opened ? 'dem Öffnen' : 'dem ersten Shot') + '</text>') +
+      '<div class="legende"><span><i></i>letzter Shot</span><span><i class="grau"></i>früher</span><span><i class="trend' + (sure ? '' : ' offen') + '"></i>' + (sure ? 'Verlauf' : 'Verlauf, noch nicht sicher') + '</span></div>';
+  }
+  /* ENTWURF B: gleiche Einstellung, erster gegen letzten Shot */
+  function driftPairs(d) {
+    var gs = []; d.pts.forEach(function (p) { var o = gs.find(function (x) { return sameSet(x[0].s, p.s); }); if (o) o.push(p); else gs.push([p]); });
+    gs = gs.filter(function (o) { return o.length > 1 && o[o.length - 1].day - o[0].day > .5; }); if (!gs.length) return '<p>Noch keine Einstellung an zwei Tagen wiederholt.</p>';
+    var x = function (v) { return 10 + (v - 10) / 40 * 304; }, T = L.TARGET, h = '', H = gs.length * 62;
+    gs.forEach(function (o, i) { var a = flowOf(o[0].s), z = flowOf(o[o.length - 1].s), Y = 40 + i * 62; h += '<text x="0" y="' + (Y - 20) + '" class="stark">Mahlgrad ' + gr(o[0].s.grind) + ', ' + num(o[0].s.yieldOut, 0) + ' g: ' + num(a, 0) + ' s → ' + num(z, 0) + ' s</text><line x1="10" x2="314" y1="' + Y + '" y2="' + Y + '" stroke="var(--line)" stroke-width="2"/><line x1="' + x(a) + '" x2="' + x(z) + '" y1="' + Y + '" y2="' + Y + '" stroke="var(--acc)" stroke-width="3"/><circle class="p" cx="' + x(a) + '" cy="' + Y + '" r="6"/><circle class="p an" cx="' + x(z) + '" cy="' + Y + '" r="8"/>'; });
+    return '<svg class="bild" viewBox="0 0 324 ' + (H + 20) + '">' + band(x(T.tMin), 26, x(T.tMax) - x(T.tMin), H - 30) + h + [10, 20, 30, 40, 50].map(function (v) { return '<text x="' + x(v) + '" y="' + (H + 14) + '" text-anchor="middle">' + v + (v === 50 ? ' s' : '') + '</text>'; }).join('') + '</svg><div class="legende"><span><i class="grau"></i>erster Shot</span><span><i></i>letzter Shot</span><span><i class="band"></i>Ziel 25–32 s</span></div>';
+  }
+  function driftFold(b) {
+    var x = driftOf(b); if (!x) return ''; var d = x.d, a = driftAnswer(d), sure = d.state === 'feiner' || d.state === 'groeber';
+    return '<details data-k="Drift"' + (sure ? ' open' : '') + '><summary>' + foldHead('Feiner mahlen mit der Zeit?', a.t) + '</summary><div class="innen"><p>' + a.p + '</p>' + (window.DRIFT_B ? driftPairs(d) : '<div data-bildnr="drift-' + esc(b.id) + '">' + driftPic(b, d) + '</div>') +
+      (window.DRIFT_B ? '' : '<p class="klein" style="margin-top:10px">Jeder Shot ist auf den Mahlgrad umgerechnet, mit dem er ' + num(L.TARGET.tMid, 1) + ' Sekunden gelaufen wäre.' + (d.skipped ? ' ' + count(d.skipped, 'Shot', 'Shots') + ' weit neben dem Ziel ' + (d.skipped === 1 ? 'zählt' : 'zählen') + ' nicht mit.' : '') + '</p>') + '</div></details>';
+  }
+  /* Report: alle Packungen zusammen, Punkt mit Spanne um „keine Änderung“ */
+  var TEST = { perDay: -6 / 27 }; // Square Mile, gleicher Mahlgrad: 33 s am Tag 1, 27 s nach 4 Wochen
+  function driftCard() {
+    var l = driftBags().filter(function (x) { return x.d.n >= 4 && x.d.days >= 2; }), a = L.driftAll(l.map(function (x) { return x.d; })); if (!a) return '';
+    var t = { feiner: 'Ja, bei dir auch', groeber: 'Nein, bei dir eher gröber', gleich: 'Nein, kaum ein Unterschied', offen: 'Bei dir noch nicht zu erkennen', wenig: 'Noch zu wenig Packungen' }[a.state];
+    var p = a.state === 'feiner' ? 'Derselbe Mahlgrad läuft pro Woche etwa ' + num(-a.perDay * 7, 1) + ' Sekunden schneller.' : a.state === 'groeber' ? 'Derselbe Mahlgrad läuft pro Woche etwa ' + num(a.perDay * 7, 1) + ' Sekunden langsamer.' : a.state === 'gleich' ? 'Dein Mahlgrad kann über die ganze Packung bleiben.' : a.state === 'wenig' ? 'Ab 3 Packungen gibt es eine Antwort, bisher sind es ' + a.bags + '.' : 'Deine ' + a.bags + ' Packungen zeigen in verschiedene Richtungen. Mit jeder weiteren wird es klarer.';
+    var M = Math.max(2, Math.min(10, Math.ceil(l.reduce(function (m, x) { return Math.max(m, Math.abs(x.d.perDay) + x.d.err); }, 0)))), pct = function (v) { return L.round((Math.max(-M, Math.min(M, v)) + M) / (2 * M) * 100, 1); };
+    var row = function (name, sub, v, e, cls) { var lo = pct(v - e), hi = pct(v + e); return '<div class="spanne"><span><span class="block fett zweizeilig">' + esc(name) + '</span><span class="block klein">' + esc(sub) + '</span></span><span class="bahn" role="img" aria-label="' + num(Math.abs(v), 1) + ' Sekunden pro Tag ' + (v < 0 ? 'schneller' : 'langsamer') + '"><em></em>' + (e ? '<u style="left:' + lo + '%;width:' + L.round(hi - lo, 1) + '%"></u>' : '') + '<i class="' + cls + '" style="left:' + pct(v) + '%"></i></span></div>'; };
+    return '<section class="karte"><div class="klein">3. Feiner mahlen, je länger die Packung offen ist?</div><p class="z antwort" style="margin-top:4px">' + t + '</p><p>' + p + '</p><div class="klein" style="margin-top:12px">Sekunden pro Tag bei gleichem Mahlgrad</div>' +
+      l.slice(0, 5).map(function (x) { return row(x.b.name, count(x.d.n, 'Shot', 'Shots') + ', ' + count(Math.round(x.d.days), 'Tag', 'Tage'), x.d.perDay, x.d.err, 'grau'); }).join('') + row('Alle zusammen', count(a.n, 'Shot', 'Shots'), a.perDay, a.err, '') + row('Zum Vergleich', 'Test einer Rösterei', TEST.perDay, 0, 'raute') +
+      '<div class="spanne achse" aria-hidden="true"><span></span><span><span>−' + M + '<br>schneller</span><span>0</span><span>+' + M + '<br>langsamer</span></span></div>' +
+      '<div class="legende"><span><i></i>alle zusammen</span><span><i class="grau"></i>eine Packung</span><span><i class="spanne"></i>Unsicherheit</span><span><i class="raute"></i>Test</span></div>' +
+      '<p class="klein" style="margin-top:10px">Im Test von Square Mile lief derselbe Mahlgrad in vier Wochen von 33 auf 27 Sekunden. Gezählt wurde ab der Röstung.</p></section>';
+  }
+
   function mainCard(b) {
     var last = shotsOf(b.id).filter(function (s) { return !imported(s); })[0] || null, ref = refShot(b), sess = openSession(b.id), list = timed(b), f = flowOf(last);
     var inSess = sess && last && last.sessionId === sess.id, rec = inSess ? last : ref, ask = refAsk(b);
@@ -663,7 +725,7 @@
     var streak = 0; while (streak < list.length && hitS(flowOf(list[list.length - 1 - streak]))) streak++;
     var last = list[list.length - 1], left = bagText(b), top = shots.reduce(function (m, s) { return Math.max(m, s.rating || 0); }, 0);
     h += '<section class="karte liste">' + (list.length > 1 ? fold('Verlauf', streak > 1 ? 'die letzten ' + streak + ' Shots im Zielbereich' : 'zuletzt ' + num(flowOf(last), 1) + ' s, ' + verdict(flowOf(last)).word, '<div id="verlauf">' + chart(b) + '</div>') : '') +
-      '<details data-k="Bohne"><summary>' + foldHead('Über die Bohne', b.composition || b.origin || (info.length ? info[0][1] : 'noch keine Angaben')) + '</summary><div class="innen">' + info.map(function (i) { return '<div class="paar"><span>' + i[0] + '</span><span>' + esc(i[1]) + '</span></div>'; }).join('') +
+      driftFold(b) + '<details data-k="Bohne"><summary>' + foldHead('Über die Bohne', b.composition || b.origin || (info.length ? info[0][1] : 'noch keine Angaben')) + '</summary><div class="innen">' + info.map(function (i) { return '<div class="paar"><span>' + i[0] + '</span><span>' + esc(i[1]) + '</span></div>'; }).join('') +
       (url ? '<div class="paar"><span>Quelle</span><span><a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(url.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]) + '</a></span></div>' : '') +
       (info.length ? '' : '<p>Noch keine Angaben.</p>') + (can('search') && !url && !st.search[b.id] ? '<button class="link voll" data-action="search" data-id="' + esc(b.id) + '">Infos online suchen ›</button>' : '') + '<button class="link voll" data-action="nav" data-to="#/bean/' + esc(b.id) + '/edit">Bohne bearbeiten ›</button></div></details>';
     h += '<details data-k="Packungen"><summary>' + foldHead('Packungen', left ? left.p : bags.length ? count(bags.length, 'Packung', 'Packungen') : 'noch keine angelegt') + '</summary><div class="innen">' + bags.map(function (g) {
@@ -804,7 +866,7 @@
     var rb = groupAvg(rated, function (b) { var p = robustaPct(b.composition); return p == null ? null : p === 0 ? '100 % Arabica' : p <= 25 ? 'bis 25 % Robusta' : p < 50 ? '26–49 % Robusta' : 'ab 50 % Robusta'; }, ['100 % Arabica', 'bis 25 % Robusta', '26–49 % Robusta', 'ab 50 % Robusta']);
     var ro = groupAvg(rated, function (b) { return (b.roaster || '').replace(/ \(.*\)/, '') || null; }).filter(function (r) { return r.n > 1 || rated.length < 15; }).sort(desc);
     var bl = rl.filter(big).sort(desc)[0], bb = rb.filter(big).sort(desc)[0];
-    var h = tasteCard() + aromaCard(aromaDiffs(rated));
+    var h = tasteCard() + aromaCard(aromaDiffs(rated)) + driftCard();
     var last30 = shots.filter(function (s) { return s.source !== 'import' && Date.now() - new Date(s.createdAt).getTime() < 30 * 864e5; }).length;
     var dr = shots.filter(function (s) { return s.drink && !imported(s); }).sort(byNew).slice(0, 12), best = top.length ? top.filter(function (b) { return b.score === top[0].score; }) : [], ro3 = ro.filter(big)[0] || ro[0];
     var wk = function (n) { var t = weekStart(Date.now()); t.setDate(t.getDate() - 7 * n); return shots.filter(function (s) { return s.source !== 'import' && weekStart(s.createdAt).getTime() === t.getTime(); }).length; };
@@ -1049,9 +1111,10 @@
   /* ---------------- Aktionen ---------------- */
   /* Nur das eine Bild neu zeichnen, damit nichts springt */
   function redraw(k) {
-    var el = $('[data-bildnr="' + k + '"]'), b = get('Beans', k.replace(/^(zeit|mahl)-/, '')), l = b ? timed(b) : null; if (!el) return;
+    var el = $('[data-bildnr="' + k + '"]'), b = get('Beans', k.replace(/^(zeit|mahl|drift)-/, '')), l = b ? timed(b) : null; if (!el) return;
     if (k === 'geschmack') el.innerHTML = tasteDots(tasted().filter(function (s) { return isNum(s.balance); }));
     else if (k === 'aroma') el.innerHTML = aromaPic(aromaDiffs(all('Beans').map(function (x) { return Object.assign({}, x, { score: beanScore(x) }); }).filter(function (x) { return x.score > 0; })));
+    else if (b && /^drift-/.test(k)) el.innerHTML = driftPic(b, driftOf(b).d);
     else if (l && /^zeit-/.test(k)) el.innerHTML = timeDots(b, l);
     else if (l) { var gs = grindGroups(l); el.innerHTML = grindDots(b, l, gs, bestGrind(gs)); }
   }

@@ -523,7 +523,79 @@
     };
   }
 
+  /* ---------------- Drift: läuft derselbe Mahlgrad schneller, je länger die Packung offen ist? ---------------- */
+
+  /** Kleines lineares Gleichungssystem: Kehrmatrix nach Gauß-Jordan. */
+  function inverse(m) {
+    var n = m.length, a = m.map(function (r, i) { return r.concat(r.map(function (_, j) { return i === j ? 1 : 0; })); });
+    for (var i = 0; i < n; i++) {
+      var p = i; for (var k = i + 1; k < n; k++) if (Math.abs(a[k][i]) > Math.abs(a[p][i])) p = k;
+      var t = a[i]; a[i] = a[p]; a[p] = t;
+      var d = a[i][i]; a[i] = a[i].map(function (v) { return v / d; });
+      for (k = 0; k < n; k++) if (k !== i) { var f = a[k][i]; a[k] = a[k].map(function (v, j) { return v - f * a[i][j]; }); }
+    }
+    return a.map(function (r) { return r.slice(n); });
+  }
+
+  // noise = übliche Streuung zweier gleicher Shots in Sekunden, secPerStep = Annahme, solange die Mühle nicht gelernt ist
+  var DRIFT = { noise: 3.5, secPerStep: 6, minShots: 6, minDays: 5, flat: 0.3 };
+
+  /**
+   * Eine Packung: Fließzeit = Grundwert + Wirkung des Mahlgrads + Sekunden pro Tag seit dem Öffnen.
+   * So zählen auch Shots mit verschiedenem Mahlgrad. Espresso- und Bohnenmenge werden herausgerechnet.
+   * opts: { step, smallerIsFiner, secPerStep, openedDate }
+   * Ergebnis: perDay (negativ = läuft mit der Zeit schneller), err (zwei Standardfehler),
+   * state: 'wenig' | 'feiner' | 'groeber' | 'offen' (Streuung größer als die Änderung) | 'gleich' (Änderung sicher klein), pts mit passendem Mahlgrad je Shot; null ohne brauchbare Shots.
+   */
+  function drift(shots, opts) {
+    var step = opts.step || 0.05, finer = opts.smallerIsFiner === false ? 1 : -1, sps = opts.secPerStep || DRIFT.secPerStep;
+    var all = shots.filter(function (s) { return !s.deleted && isNum(s.timeS) && isNum(s.firstDropS) && isNum(s.grind) && isNum(s.yieldOut) && s.yieldOut > 0 && isNum(s.doseIn); })
+      .sort(function (a, b) { return a.createdAt < b.createdAt ? -1 : 1; });
+    if (all.length < 2) return null;
+    var med = function (k) { return median(all.map(function (s) { return s[k]; })); }, y0 = med('yieldOut'), d0 = med('doseIn'), g0 = med('grind');
+    var first = new Date(all[0].createdAt), start = new Date(first); start.setHours(0, 0, 0, 0);
+    var known = opts.openedDate ? new Date(String(opts.openedDate).slice(0, 10) + 'T00:00:00') : null;
+    if (known && known <= first) start = known;
+    var pts = all.map(function (s) {
+      var f = (s.timeS - s.firstDropS) * y0 / s.yieldOut + (d0 - s.doseIn) * DOSE.secPerG;
+      return { s: s, day: (new Date(s.createdAt) - start) / 864e5, f: f, n: finer * (s.grind - g0) / step };
+    });
+    // Weit neben dem Ziel stimmt die Umrechnung nicht mehr, solche Shots zählen nicht mit
+    var use = pts.filter(function (p) { p.use = Math.abs(p.f - TARGET.tMid) <= 15 && Math.abs(p.n) <= 2.5; return p.use; });
+    if (use.length < 2) return null;
+    var span = use[use.length - 1].day - use[0].day, c = mean(use.map(function (p) { return p.day; }));
+    var X = use.map(function (p) { return [1, p.n, p.day - c]; }), s2 = DRIFT.noise * DRIFT.noise, b, cov;
+    for (var round2 = 0; round2 < 2; round2++) {
+      var A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], v = [0, 0, 0];
+      X.forEach(function (r, i) { for (var j = 0; j < 3; j++) { v[j] += r[j] * use[i].f; for (var k = 0; k < 3; k++) A[j][k] += r[j] * r[k]; } });
+      // Vorwissen: Ein Schritt wirkt etwa wie bei den anderen Bohnen (± die Hälfte)
+      var pr = s2 / Math.pow(sps / 2, 2); A[1][1] += pr; v[1] += pr * sps; A[2][2] += s2 / 1e4;
+      cov = inverse(A); b = cov.map(function (r) { return r[0] * v[0] + r[1] * v[1] + r[2] * v[2]; });
+      var ssr = 0; X.forEach(function (r, i) { ssr += Math.pow(use[i].f - r[0] * b[0] - r[1] * b[1] - r[2] * b[2], 2); });
+      s2 = (ssr + 4 * DRIFT.noise * DRIFT.noise) / (Math.max(0, use.length - 3) + 4);
+    }
+    var eff = Math.max(b[1], sps / 3), err = 2 * Math.sqrt(s2 * cov[2][2]);
+    var need = function (f) { return finer * (TARGET.tMid - f) / eff * step; }; // wie weit der Mahlgrad vom Ziel weg war
+    pts.forEach(function (p) { p.g = p.s.grind + need(p.f); });
+    var line = function (day) { return g0 + need(b[0] + b[2] * (day - c)); };
+    var state = use.length < DRIFT.minShots || span < DRIFT.minDays ? 'wenig' : Math.abs(b[2]) <= err ? (err > DRIFT.flat ? 'offen' : 'gleich') : b[2] < 0 ? 'feiner' : 'groeber';
+    return { perDay: b[2], err: err, state: state, n: use.length, skipped: pts.length - use.length, days: span, secPerStep: eff, pts: pts, line: line, from: use[0].day, to: use[use.length - 1].day, opened: !!(known && known <= first) };
+  }
+
+  /** Alle Packungen zusammen: genaue zählen mehr, und Unterschiede zwischen Packungen machen das Ergebnis unsicherer. */
+  function driftAll(list) {
+    var l = list.filter(function (d) { return d && d.n >= 4 && d.days >= 2; }); if (!l.length) return null;
+    var sum = function (f) { return l.reduce(function (s, d) { return s + f(d); }, 0); }, v = function (d) { return Math.pow(d.err / 2, 2); };
+    var W = sum(function (d) { return 1 / v(d); }), m = sum(function (d) { return d.perDay / v(d); }) / W;
+    var Q = sum(function (d) { return Math.pow(d.perDay - m, 2) / v(d); }), C = W - sum(function (d) { return 1 / (v(d) * v(d)); }) / W;
+    var tau = C > 0 ? Math.max(0, (Q - l.length + 1) / C) : 0, w = function (d) { return 1 / (v(d) + tau); };
+    W = sum(w); m = sum(function (d) { return d.perDay * w(d); }) / W;
+    var err = 2 * Math.sqrt(1 / W);
+    return { perDay: m, err: err, bags: l.length, n: sum(function (d) { return d.n; }), state: l.length < 3 ? 'wenig' : Math.abs(m) <= err ? (err > DRIFT.flat ? 'offen' : 'gleich') : m < 0 ? 'feiner' : 'groeber' };
+  }
+
   var api = {
+    drift: drift, driftAll: driftAll, DRIFT: DRIFT,
     diff: diff, fisher: fisher,
     TABLES: TABLES, TARGET: TARGET, DOSE: DOSE, normalizeRow: normalizeRow, mergeServer: mergeServer, stock: stock, findTwin: findTwin,
     legacyToRows: legacyToRows, secondsPerStep: secondsPerStep, suggestNext: suggestNext,
